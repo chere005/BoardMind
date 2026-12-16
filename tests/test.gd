@@ -19,6 +19,7 @@ func request(net, action: String, arg := "") -> void:
 
 func run() -> void:
 	var app = load("res://main.tscn").instantiate()
+	require(app.net._http.accept_gzip != OS.has_feature("web"),"HTTP gzip decoding")
 	var other = load("res://ui/session.gd").new()
 	for net in [app.net,other]:
 		net.path = ""
