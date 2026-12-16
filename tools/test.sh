@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+php tests/chess.php
+tmp=$(mktemp -d)
+port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+BOARDMIND_DATA="$tmp" php -S "127.0.0.1:$port" -t server >"$tmp/server.log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+export BOARDMIND_URL="http://127.0.0.1:$port/"
+curl -fsS --retry 5 --retry-connrefused --retry-delay 1 "${BOARDMIND_URL}api.php" >/dev/null
+"${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}" --headless --path . -s tests/test.gd

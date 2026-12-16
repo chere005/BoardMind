@@ -1,0 +1,166 @@
+{
+  "format": "agentsuite-palette",
+  "version": 1,
+  "roles": {
+    "background": {
+      "light": "#f8f6f0",
+      "dark": "#101a1c"
+    },
+    "surface": {
+      "light": "#ffffff",
+      "dark": "#19272a"
+    },
+    "border": {
+      "light": "#dedbd2",
+      "dark": "#314346"
+    },
+    "text": {
+      "light": "#192c2b",
+      "dark": "#fbf2dc"
+    },
+    "text-muted": {
+      "light": "#4d6261",
+      "dark": "#b7c9c8"
+    },
+    "heading-1": {
+      "light": "#23408e",
+      "dark": "#a9bdf5"
+    },
+    "heading-2": {
+      "light": "#1f6378",
+      "dark": "#7fd0e6"
+    },
+    "heading-3": {
+      "light": "#5b4a9e",
+      "dark": "#c3b5f5"
+    },
+    "link": {
+      "light": "#1d64c4",
+      "dark": "#78aef5"
+    },
+    "accent": {
+      "light": "#145d51",
+      "dark": "#93dfc1"
+    },
+    "code-text": {
+      "light": "#1c1c1e",
+      "dark": "#e8e8ea"
+    },
+    "code-background": {
+      "light": "#eef0f3",
+      "dark": "#2c2e33"
+    },
+    "highlight-background": {
+      "light": "#fff1a8",
+      "dark": "#3d3410"
+    },
+    "selection-background": {
+      "light": "#e6effc",
+      "dark": "#28384f"
+    },
+    "button": {
+      "light": "#ffffff",
+      "dark": "#092b26"
+    },
+    "light": {
+      "light": "#f0dfbc",
+      "dark": "#f0dfbc"
+    },
+    "dark": {
+      "light": "#568479",
+      "dark": "#48786e"
+    },
+    "frame": {
+      "light": "#233c38",
+      "dark": "#253c3b"
+    },
+    "brass": {
+      "light": "#d8af6b",
+      "dark": "#deb875"
+    },
+    "last": {
+      "light": "#e9c56b",
+      "dark": "#e9c56b"
+    },
+    "pick": {
+      "light": "#ffd873",
+      "dark": "#ffd873"
+    },
+    "danger": {
+      "light": "#a93133",
+      "dark": "#ff8888"
+    },
+    "alarm": {
+      "light": "#cb4b46",
+      "dark": "#cb4b46"
+    },
+    "dot": {
+      "light": "#10382d",
+      "dark": "#10382d"
+    }
+  },
+  "colors": {
+    "black": {
+      "light": "#1c1c1e",
+      "dark": "#f2f2f7"
+    },
+    "gray": {
+      "light": "#5f6368",
+      "dark": "#a0a4ab"
+    },
+    "red": {
+      "light": "#c62828",
+      "dark": "#ff8a80"
+    },
+    "orange": {
+      "light": "#b54708",
+      "dark": "#ffab70"
+    },
+    "amber": {
+      "light": "#8a6100",
+      "dark": "#f5c542"
+    },
+    "green": {
+      "light": "#1e7b45",
+      "dark": "#6fdc9a"
+    },
+    "blue": {
+      "light": "#1d64c4",
+      "dark": "#78aef5"
+    },
+    "purple": {
+      "light": "#7b3fb0",
+      "dark": "#c9a2f0"
+    },
+    "pink": {
+      "light": "#b0306a",
+      "dark": "#f59ac4"
+    }
+  },
+  "ink": {
+    "black": {
+      "light": "#1C1C1E",
+      "dark": "#F2F2F7"
+    },
+    "red": {
+      "light": "#F2542D",
+      "dark": "#FF8A6E"
+    },
+    "amber": {
+      "light": "#F5B700",
+      "dark": "#F5C542"
+    },
+    "green": {
+      "light": "#2FBF71",
+      "dark": "#5FD896"
+    },
+    "blue": {
+      "light": "#2D7DD2",
+      "dark": "#6DA9F0"
+    },
+    "purple": {
+      "light": "#8E44AD",
+      "dark": "#C08FE0"
+    }
+  }
+}

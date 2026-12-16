@@ -1,0 +1,131 @@
+#!/bin/bash
+# Build, verify and publish BoardMind.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+godot=${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}
+identity="Developer ID Application: Sean Cheren (TEAMID0000)"
+profile=${NOTARY_PROFILE:-DisplayMind}  # notarytool keychain profile, shared by the apps
+host=ssh.nyc1.nearlyfreespeech.net
+url=https://seancheren.com/boardmind
+app=build/mac/BoardMind.app
+version=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' project.godot)
+
+[ "$(git branch --show-current)" = main ] || { echo "release from main" >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "commit or remove local changes first" >&2; exit 1; }
+if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+  echo "$version is already tagged: bump config/version" >&2; exit 1
+fi
+
+echo "== test"
+php -l server/api.php
+php -l server/chess.php
+"$godot" --headless --path . --import >/dev/null
+export GODOT="$godot"
+tools/test.sh
+
+echo "== export $version"
+# .gdignore stops Godot importing its own output.
+space=$HOME/Library/Developer/SpaceDevelopment
+mount | grep -q " on $space (apfs" || exit 1
+dest="$space/BoardMind/$version"
+mkdir -p "$dest"
+if [ ! -e build ] && [ ! -L build ]; then ln -s "$dest" build; fi
+[ "$(readlink build)" = "$dest" ] || { echo "Unexpected build path"; exit 1; }
+trap 'unlink build' EXIT
+mkdir -p build/web/downloads build/mac build/windows
+touch build/.gdignore
+"$godot" --headless --path . --export-release Web build/web/index.html > build/export-web.log 2>&1
+"$godot" --headless --path . --export-release macOS "$app" > build/export-mac.log 2>&1
+"$godot" --headless --path . --export-release Windows build/windows/BoardMind.exe > build/export-windows.log 2>&1
+test -s build/web/index.wasm && test -s build/web/index.pck && test -x "$app/Contents/MacOS/BoardMind" && test -s build/windows/BoardMind.exe
+# Licence requires notices in every build.
+"$godot" --headless --path . -s tools/notices.gd > build/web/COPYRIGHT.txt
+cp build/web/COPYRIGHT.txt "$app/Contents/Resources/"
+cp server/*.php build/web/
+# Universal template; check both archs.
+lipo "$app/Contents/MacOS/BoardMind" -verify_arch arm64 x86_64
+codesign --force --options runtime --timestamp --sign "$identity" "$app"
+codesign --verify --deep --strict "$app"
+
+echo "== downloads"
+dl=build/web/downloads
+# One signed app per arch, cut from the universal build.
+for arch in arm64 x86_64; do
+  thin=build/mac-$arch/BoardMind.app
+  mkdir -p "build/mac-$arch" && ditto "$app" "$thin"
+  lipo "$app/Contents/MacOS/BoardMind" -thin "$arch" -output "$thin/Contents/MacOS/BoardMind"
+  codesign --force --options runtime --timestamp --sign "$identity" "$thin"
+  codesign --verify --deep --strict "$thin"
+  ditto -c -k --keepParent "$thin" "build/notarize-$arch.zip"
+  xcrun notarytool submit "build/notarize-$arch.zip" --keychain-profile "$profile" --wait > "build/notarize-$arch.log" 2>&1 \
+    && grep -q "status: Accepted" "build/notarize-$arch.log" || { cat "build/notarize-$arch.log" >&2; echo "$arch was not notarized" >&2; exit 1; }
+  xcrun stapler staple "$thin" > /dev/null
+  ditto -c -k --keepParent "$thin" "$dl/BoardMind-$version-macOS-$arch.zip"
+done
+cp build/web/COPYRIGHT.txt build/windows/
+(cd build/windows && zip -q "$dest/web/downloads/BoardMind-$version-windows-x64.zip" BoardMind.exe COPYRIGHT.txt)
+(cd "$dl" && shasum -a 256 *.zip > SHA256SUMS.txt)
+# release.json mimics a GitHub release (what the installers page reads).
+python3 -I - "$dl" "$version" "$url/downloads" <<'PY'
+import json, pathlib, sys, time
+dl, version, base = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+assets = [{"name": f.name, "size": f.stat().st_size, "browser_download_url": f"{base}/{f.name}"}
+          for f in sorted(dl.glob("*")) if f.name != "release.json"]
+release = {"tag_name": version, "published_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "assets": assets}
+(dl / "release.json").write_text(json.dumps(release, indent=1) + "\n")
+PY
+
+echo "== publish $url/"
+# Upload beside live, verify, swap; keep one previous copy.
+stage=$(ssh -o BatchMode=yes "$host" 'mktemp -d /home/protected/boardmind-stage.XXXXXXXX')
+case "$stage" in
+  /home/protected/boardmind-stage.????????) ;;
+  *) echo "unexpected stage path: $stage" >&2; exit 1 ;;
+esac
+trap 'ssh -o BatchMode=yes "$host" rm -rf "$stage"; unlink build' EXIT
+rsync -rptz -e 'ssh -o BatchMode=yes' build/web/ "$host:$stage/"
+ssh -o BatchMode=yes "$host" sh -s -- "$stage" <<'REMOTE'
+set -eu
+stage=$1 live=/home/public/boardmind previous=/home/protected/boardmind-previous
+test -s "$stage/index.html" && test -s "$stage/index.wasm" && test -s "$stage/index.pck" && test -s "$stage/downloads/release.json"
+php -l "$stage/api.php"
+php -l "$stage/chess.php"
+mkdir -p /home/protected/boardmind-data
+chgrp web /home/protected/boardmind-data
+chmod 770 /home/protected/boardmind-data
+chmod 755 "$stage"
+rm -rf "$previous"
+if [ -e "$live" ]; then
+  test -d "$live" && test ! -L "$live"
+  mv "$live" "$previous"
+fi
+mv "$stage" "$live" || { if [ -d "$previous" ]; then mv "$previous" "$live"; fi; exit 1; }
+REMOTE
+trap 'unlink build' EXIT
+# Live only when the site serves the built bytes.
+for f in index.html index.js index.wasm index.pck; do
+  served=$(curl -H "Cache-Control: no-cache" -fsS --retry 5 --retry-delay 2 "$url/$f" | shasum -a 256)
+  [ "$served" = "$(shasum -a 256 < "build/web/$f")" ] || { echo "$url/$f is not this build" >&2; exit 1; }
+done
+for f in "$dl"/*; do
+  size=$(curl -H "Cache-Control: no-cache" -fsSI --retry 5 --retry-delay 2 "$url/downloads/$(basename "$f")" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p' | tail -1)
+  [ "$size" = "$(stat -f %z "$f")" ] || { echo "$url/downloads/$(basename "$f") is not this build" >&2; exit 1; }
+done
+
+curl -fsS "$url/api.php" | grep -q 'Invalid request'
+echo "== install /Applications/BoardMind.app"
+if [ -d /Applications/BoardMind.app ]; then
+  [ "$(plutil -extract CFBundleIdentifier raw /Applications/BoardMind.app/Contents/Info.plist)" = com.seancheren.boardmind ]
+  mv /Applications/BoardMind.app "$dest/previous.app"
+fi
+ditto "$app" /Applications/BoardMind.app
+codesign --verify --deep --strict /Applications/BoardMind.app
+
+echo "== tag and push $version"
+git tag "$version"
+git push --atomic origin main "$version"
+echo "Released $version: $url/"
+
+echo "== iPhone"
+tools/ios.sh
