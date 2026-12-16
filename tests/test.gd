@@ -29,6 +29,11 @@ func run() -> void:
 		quit(1)
 		return
 	var roles = JSON.parse_string(FileAccess.get_file_as_string("res://palette/palette.json")).roles
+	for key in ["wood","wood_edge","well","ivory","ebony","jade","amber","rose","felt","terracotta"]:
+		if not roles.has(key):
+			push_error("Missing palette role: "+key)
+			quit(1)
+			return
 	for dark in [true,false]:
 		app.set_theme_mode(dark)
 		for key in roles:
