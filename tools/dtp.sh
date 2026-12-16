@@ -20,6 +20,9 @@ fi
 echo "== test"
 php -l server/api.php
 php -l server/chess.php
+php -l server/computer.php
+php -l server/backgammon.php
+php -l server/mancala.php
 "$godot" --headless --path . --import >/dev/null
 export GODOT="$godot"
 tools/test.sh
@@ -94,6 +97,9 @@ stage=$1 live=/home/public/boardmind previous=/home/protected/boardmind-previous
 test -s "$stage/index.html" && test -s "$stage/index.wasm" && test -s "$stage/index.pck" && test -s "$stage/downloads/release.json"
 php -l "$stage/api.php"
 php -l "$stage/chess.php"
+php -l "$stage/computer.php"
+php -l "$stage/backgammon.php"
+php -l "$stage/mancala.php"
 mkdir -p /home/protected/boardmind-data
 chgrp web /home/protected/boardmind-data
 chmod 770 /home/protected/boardmind-data

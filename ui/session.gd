@@ -6,6 +6,7 @@ var site := SITE
 var path := "user://seat.cfg"
 var token := ""
 var room := ""
+var solo := false
 var view := {}
 var notice := ""
 var pending := ""
@@ -41,7 +42,9 @@ func send(action: String, argument := "") -> void:
 		_http.cancel_request()
 	elif pending != "":
 		return
-	var data := {"action":action, "token":token, "room":room, "version":int(view.get("version",0))}
+	var data := {"action":action, "game":argument if action=="create" and argument!="" else "chess", "token":token, "room":room, "version":int(view.get("version",0))}
+	if action == "create":
+		data.solo = solo
 	if action == "join":
 		data.room = argument
 	if action == "move":
