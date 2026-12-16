@@ -77,5 +77,20 @@ func run() -> void:
 		await request(peer,"poll")
 		await request(peer,"again")
 		require(peer.view.game==kind and peer.view.result=="" and peer.view.last.is_empty(),kind+" rematch")
+	host.solo = true
+	for kind in ["chess","mancala","backgammon"]:
+		await request(host,"create",kind)
+		require(host.view.ready and host.view.solo,"solo "+kind)
+		if host.view.turn==host.view.seat:
+			var key = "e2e4" if kind=="chess" else host.view.legal.keys()[0]
+			await request(host,"move",key)
+		while host.view.turn==host.view.seat and kind=="backgammon":
+			await request(host,"move",host.view.legal.keys()[0])
+		var version = host.view.version
+		await request(host,"poll")
+		require(host.view.version>version,kind+" computer played")
+		await request(host,"resign")
+		await request(host,"again")
+		require(host.view.seat==1 and host.view.result=="" and host.view.solo,kind+" solo rematch")
 	print("BoardMind clients: ", "FAILED" if failed else "passed")
 	quit(1 if failed else 0)

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/chess.php';
 require_once __DIR__.'/mancala.php';
 require_once __DIR__.'/backgammon.php';
+require_once __DIR__.'/computer.php';
 const GAMES=['mancala'=>Mancala::class,'backgammon'=>Backgammon::class];
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
@@ -64,6 +65,10 @@ function change(array &$r, string $action, string $id, array $in): void {
     }
     $seat=array_search($id,$r['ids'],true);
     if ($seat===false) fail('This room is already full.');
+    if ($action==='poll' && ($r['solo']??false) && $r['result']==='' && ($in['version']??null)===$r['version']) {
+        computerTurn($r);
+        return;
+    }
     if (in_array($action,['create','join','poll'],true)) return;
     if (($in['version']??null)!==$r['version']) return;
     if (count($r['ids'])!==2) fail('Waiting for your opponent.');
@@ -71,7 +76,7 @@ function change(array &$r, string $action, string $id, array $in): void {
     $turn=$game ? $r['position']['turn'] : ($r['position']['white']?0:1);
     if ($r['result']!=='') {
         if ($action!=='again') return;
-        if ($r['again']===1-$seat) {
+        if (($r['solo']??false) || $r['again']===1-$seat) {
             $r['ids']=array_reverse($r['ids']);
             resetGame($r);
         } else $r['again']=$seat;
@@ -80,6 +85,7 @@ function change(array &$r, string $action, string $id, array $in): void {
     } elseif ($action==='draw') {
         if ($r['offer']===1-$seat) $r['result']='Draw by agreement';
         elseif (!$game && $seat===$turn && $r['claim']!=='') $r['result']='Draw by '.$r['claim'];
+        elseif ($r['solo']??false) return;
         else $r['offer']=$r['offer']===$seat?-1:$seat;
     } elseif ($action==='roll' && $seat===$turn && $game===Backgammon::class) {
         Backgammon::roll($r['position']);
@@ -91,6 +97,22 @@ function change(array &$r, string $action, string $id, array $in): void {
         } else play($r,position($r),$in['move']);
     } else fail('It is not your turn.');
     $r['version']++;
+}
+
+function computerTurn(array &$r): void {
+    $p=$r['position'];
+    $turn=$p['turn']??($p['white']?0:1);
+    if ($r['ids'][$turn]!==Computer::ID) return;
+    $action='move';
+    $key='';
+    if ($r['game']==='chess') {
+        if ($r['claim']!=='') $action='draw';
+        else $key=Computer::chess(position($r));
+    } elseif ($r['game']==='mancala') {
+        [, $key]=Computer::mancala($p);
+    } elseif (!$p['dice']) $action='roll';
+    else $key=Computer::backgammon($p);
+    change($r,$action,Computer::ID,['version'=>$r['version'],'move'=>$key]);
 }
 
 function position(array $r): Chess {
@@ -152,6 +174,8 @@ if ($create) {
     $kind=$in['game']??'chess';
     if (!in_array($kind,['chess','mancala','backgammon'],true)) fail('Unknown game.');
     $r=['game'=>$kind,'version'=>1,'ids'=>[$id],'owner'=>$client];
+    $r['solo']=($in['solo']??false)===true;
+    if ($r['solo']) $r['ids'][]=Computer::ID;
     resetGame($r);
 } else {
     if (!is_file($path) || filemtime($path)<time()-172800) fail('Room not found or expired.');
@@ -168,4 +192,4 @@ if ($create || $before!==$r['version']) {
     if (!file_put_contents("$path.new",json_encode($r,JSON_THROW_ON_ERROR)) || !rename("$path.new",$path)) fail('Could not save. Try again.');
 }
 if ($action==='poll' && ($in['version']??null)===$r['version']) reply(['same'=>true]);
-reply(view($r,$id,$code));
+reply(['solo'=>$r['solo']??false] + view($r,$id,$code));

@@ -1,6 +1,6 @@
 # BoardMind
 
-Two-player chess, Backgammon and Mancala for iOS, macOS, Windows and [web](https://seancheren.com/boardmind/). No account or clock. Select a game to create a table as White. Share the six-digit code or tap it for a link. The second player joins as Black. Rematches swap colors.
+Chess, Backgammon and Mancala for one or two players for iOS, macOS, Windows and [web](https://seancheren.com/boardmind/). No account or clock. Choose **Vs AI** to play alone or **Two players** to share a table. Both modes require an internet connection. Select a game to create a table as White. Share the six-digit code or tap it for a link. The second player joins as Black. Rematches swap colors.
 
 **Chess** — Tap a piece and a destination or drag. Tap the king then its destination to castle. Pick a piece when promoting. The board marks check, the last move and legal destinations. Offer or accept a draw, resign with confirmation, or leave via Tables without resigning. Resume opens the most recent table. Reuse an earlier code from the original app or browser profile to return. A table expires after 48 hours without a change.
 
@@ -14,6 +14,7 @@ Two-player chess, Backgammon and Mancala for iOS, macOS, Windows and [web](https
 - ui/session.gd stores a seat secret in user://seat.cfg. Web uses the current directory. Native builds use the website. BOARDMIND_URL overrides it for loopback tests.
 - server/api.php serializes table changes under a lock. Only the two seated tokens can read a table. The server stores hashes and the current game outside the web root.
 - ui/boards.gd draws both new tables. server/backgammon.php and server/mancala.php validate moves. tests/tables.php checks rules and piece counts.
+- server/computer.php picks legal moves on the server. Chess looks ahead one reply, Kalah searches five moves, and Backgammon weighs hits, safety and bearing off. tests/ai.php checks mate and complete games.
 - server/chess.php generates legal moves and notation. Draws can be claimed on the current position after three repetitions or 50 moves. Five repetitions and 75 moves are automatic.
 - tests/chess.php checks move counts and special cases. tests/test.gd plays two native clients through a local game and rematch. tools/test.sh runs both with isolated storage.
 - tools/icons.gd generates platform icons from icon.svg. tools/notices.gd supplies Godot notices.

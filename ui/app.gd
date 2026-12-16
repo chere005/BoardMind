@@ -110,8 +110,9 @@ func _draw() -> void:
 
 func _lobby() -> void:
 	var mid := area.get_center()
-	_text(mid-Vector2(0,250*u),"BoardMind",43*u,colors.text,330*u,true)
-	_text(mid-Vector2(0,207*u),"C R E A T E    A    T A B L E",13*u,colors.accent,320*u,true)
+	_text(mid-Vector2(0,275*u),"BoardMind",43*u,colors.text,330*u,true)
+	_button("solo","Vs AI",mid+Vector2(-84,-211)*u,158*u,44*u,net.solo)
+	_button("friend","Two players",mid+Vector2(84,-211)*u,158*u,44*u,not net.solo)
 	var art := Boards.new(self)
 	for i in 3:
 		var game: String = ["chess","backgammon","mancala"][i]
@@ -128,7 +129,10 @@ func _lobby() -> void:
 			2: art._seeds(pt,27*u,6,true)
 		_text(pos+Vector2(14*u,0),game.capitalize(),23*u,colors.ivory,176*u,true)
 		_text(pos+Vector2(141*u,0),"›",33*u,colors.brass,22*u)
-	_button("join","Join with code",mid+Vector2(0,143*u),332*u,55*u,true)
+	if net.solo:
+		_text(mid+Vector2(0,143*u),"Choose a game to play against AI",16*u,colors.accent,334*u,true)
+	else:
+		_button("join","Join with code",mid+Vector2(0,143*u),332*u,55*u,true)
 	if net.room != "":
 		_button("resume","Resume  ·  "+net.room,mid+Vector2(0,209*u),332*u,49*u)
 	var msg := net.notice if net.pending == "" else "Connecting…"
@@ -156,8 +160,15 @@ func _table(v: Dictionary) -> void:
 	var x := mid.x
 	_button("leave","Tables",Vector2(board.position.x+40*u,top-86*u),80*u,36*u)
 	_text(Vector2(x,top-86*u),game.capitalize(),21*u,colors.text,s-205*u,true)
-	_button("copy","Copied" if copied else v.room,Vector2(board.end.x-49*u,top-86*u),98*u,36*u)
+	var solo: bool = v.get("solo",false)
+	var badge := Vector2(board.end.x-49*u,top-86*u)
+	if solo:
+		_text(badge,"Vs AI",18*u,colors.accent,98*u,true)
+	else:
+		_button("copy","Copied" if copied else v.room,badge,98*u,36*u)
 	var status: String = "Your move" if v.seat == v.turn else SIDES[int(v.turn)]+" to move"
+	if solo and v.turn != v.seat:
+		status = "AI thinking…"
 	if v.get("check",false):
 		status += "  ·  Check"
 	if not v.ready:
@@ -197,6 +208,10 @@ func _table(v: Dictionary) -> void:
 	var y := bottom+80*u
 	if not v.ready:
 		_button("share","Copy invite link",Vector2(x,y),s,48*u,true)
+	elif solo and v.result != "":
+		_button("again","Rematch  ·  Switch sides",Vector2(x,y),s,48*u,true)
+	elif solo and (v.claim == "" or v.turn != v.seat):
+		_button("resign","Resign",Vector2(x,y),s*0.55,46*u)
 	elif v.result != "":
 		var label: String = ["Rematch","Switch sides and play","Rematch requested"][0 if v.again == -1 else (2 if v.again == v.seat else 1)]
 		_button("again",label,Vector2(x,y),s,48*u,true)
@@ -275,6 +290,7 @@ func _modal() -> void:
 func _action(id: String) -> void:
 	net.notice = ""
 	match id:
+		"solo","friend": net.solo = id == "solo"
 		"chess","mancala","backgammon": net.send("create",id)
 		"again","draw","roll": net.send(id)
 		"leave": net.leave()
