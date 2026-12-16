@@ -93,7 +93,9 @@ trap 'ssh -o BatchMode=yes "$host" rm -rf "$stage"; unlink build' EXIT
 rsync -rptz -e 'ssh -o BatchMode=yes' build/web/ "$host:$stage/"
 ssh -o BatchMode=yes "$host" sh -s -- "$stage" <<'REMOTE'
 set -eu
-stage=$1 live=/home/public/boardmind previous=/home/protected/boardmind-previous-${stage##*.}
+stage=$1
+live=/home/public/boardmind
+previous=/home/protected/boardmind-previous-${stage##*.}
 test -s "$stage/index.html" && test -s "$stage/index.wasm" && test -s "$stage/index.pck" && test -s "$stage/downloads/release.json"
 php -l "$stage/api.php"
 php -l "$stage/chess.php"
