@@ -24,7 +24,21 @@ final class Computer {
         return (int)$score;
     }
 
-    static function chess(Chess $g): string {
+    static function chess(Chess $g, int $skill=1): string {
+        $legal=$g->legal();
+        if ($skill===0) return array_rand($legal);
+        if ($skill===1) {
+            $sign=$g->white?1:-1;
+            $best=-PHP_INT_MAX;
+            $choice='';
+            foreach ($legal as $key=>$move) {
+                $next=$g->after($move);
+                $score=$sign*self::score($next)+($next->check()?15:0);
+                if ($next->check() && !$next->legal()) return $key;
+                if ($score>$best) { $best=$score; $choice=$key; }
+            }
+            return $choice;
+        }
         $sign=$g->white?1:-1;
         $best=-PHP_INT_MAX;
         $choices=[];
@@ -75,12 +89,18 @@ final class Computer {
         return [$best,$choice];
     }
 
-    static function backgammon(array $p): string {
+    static function backgammon(array $p, int $skill=1): string {
+        if ($skill===0) return array_rand(Backgammon::legal($p));
         $side=$p['turn'];
         $best=-PHP_INT_MAX;
         foreach (Backgammon::legal($p) as $key=>[$from,$to,$die]) {
             $sign=$side===0?1:-1;
             $score=$die;
+            if ($skill===1) {
+                $score+=($to===Backgammon::OFF?20:0);
+                if ($score>$best) { $choice=$key; $best=$score; }
+                continue;
+            }
             if ($from!==Backgammon::BAR && $sign*$p['board'][$from]===2) $score-=6;
             if ($to===Backgammon::OFF) $score+=30;
             else {

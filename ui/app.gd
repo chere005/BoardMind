@@ -130,7 +130,7 @@ func _lobby() -> void:
 		_text(pos+Vector2(14*u,0),game.capitalize(),23*u,colors.ivory,176*u,true)
 		_text(pos+Vector2(141*u,0),"›",33*u,colors.brass,22*u)
 	if net.solo:
-		_text(mid+Vector2(0,143*u),"Choose a game to play against AI",16*u,colors.accent,334*u,true)
+		_button("skill","AI · "+["Easy","Medium","Hard"][net.skill]+" ›",mid+Vector2(0,143)*u,332*u,55*u,true)
 	else:
 		_button("join","Join with code",mid+Vector2(0,143*u),332*u,55*u,true)
 	if net.room != "":
@@ -297,6 +297,7 @@ func _action(id: String) -> void:
 	net.notice = ""
 	match id:
 		"solo","friend": net.solo = id == "solo"
+		"skill": net.skill = (net.skill + 1) % 3
 		"chess","mancala","backgammon": net.send("create",id)
 		"again","draw","roll": net.send(id)
 		"leave": net.leave()

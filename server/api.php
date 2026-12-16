@@ -105,13 +105,14 @@ function computerTurn(array &$r): void {
     if ($r['ids'][$turn]!==Computer::ID) return;
     $action='move';
     $key='';
+    $skill=$r['skill']??1;
     if ($r['game']==='chess') {
         if ($r['claim']!=='') $action='draw';
-        else $key=Computer::chess(position($r));
+        else $key=Computer::chess(position($r),$skill);
     } elseif ($r['game']==='mancala') {
-        [, $key]=Computer::mancala($p);
+        [, $key]=Computer::mancala($p,[1,3,5][$skill]);
     } elseif (!$p['dice']) $action='roll';
-    else $key=Computer::backgammon($p);
+    else $key=Computer::backgammon($p,$skill);
     change($r,$action,Computer::ID,['version'=>$r['version'],'move'=>$key]);
 }
 
@@ -175,6 +176,7 @@ if ($create) {
     if (!in_array($kind,['chess','mancala','backgammon'],true)) fail('Unknown game.');
     $r=['game'=>$kind,'version'=>1,'ids'=>[$id],'owner'=>$client];
     $r['solo']=($in['solo']??false)===true;
+    $r['skill']=in_array($in['skill']??null,[0,1,2],true)?$in['skill']:1;
     if ($r['solo']) $r['ids'][]=Computer::ID;
     resetGame($r);
 } else {

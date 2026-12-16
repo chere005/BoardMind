@@ -21,3 +21,13 @@ foreach ([Mancala::class,Backgammon::class] as $game) {
     if ($result==='') throw new Exception('unfinished game');
     echo "ok AI $game: $result\n";
 }
+
+foreach ([0,1,2] as $skill) {
+    $g=new Chess;
+    if (!isset($g->legal()[Computer::chess($g,$skill)])) throw new Exception('invalid chess skill move');
+    $p=Mancala::start();
+    if (!isset(Mancala::legal($p)[Computer::mancala($p,[1,3,5][$skill])[1]])) throw new Exception('invalid mancala skill move');
+    $p=Backgammon::start();
+    while (!$p['dice']) Backgammon::roll($p);
+    if (!isset(Backgammon::legal($p)[Computer::backgammon($p,$skill)])) throw new Exception('invalid backgammon skill move');
+}

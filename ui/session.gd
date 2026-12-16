@@ -7,6 +7,7 @@ var path := "user://seat.cfg"
 var token := ""
 var room := ""
 var solo := false
+var skill := 1
 var view := {}
 var notice := ""
 var pending := ""
@@ -47,6 +48,7 @@ func send(action: String, argument := "") -> void:
 	var data := {"action":action, "game":argument if action=="create" and argument!="" else "chess", "token":token, "room":room, "version":int(view.get("version",0))}
 	if action == "create":
 		data.solo = solo
+		data.skill = skill
 	if action == "join":
 		data.room = argument
 	if action == "move":

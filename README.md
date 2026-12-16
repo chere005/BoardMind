@@ -19,3 +19,5 @@ Chess, Backgammon and Mancala for one or two players for iOS, macOS, Windows and
 - tests/chess.php checks move counts and special cases. tests/test.gd plays two native clients through a local game and rematch. tools/test.sh runs both with isolated storage.
 - Run `godot --headless --path . -s tools/icons.gd` to generate the pale yellow BM platform icons from `icon.svg`. tools/notices.gd supplies Godot notices.
 - tools/dtp.sh runs preflight, exports into the mounted SPACE build area, signs and notarizes separate Mac downloads, publishes the website and release.json while retaining previous download links, installs the universal Mac app, tags and pushes. tools/ios.sh builds the signed iOS app and uses BOARDMIND_PHONE for an explicit installation target.
+
+Vs AI offers Easy, Medium and Hard in the lobby. The host's selection applies to the next game.

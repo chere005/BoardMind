@@ -10,7 +10,7 @@ config/name="BoardMind"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="BoardMind"
 
-config/version="0.3.0"
+config/version="0.4.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 run/low_processor_mode=true
