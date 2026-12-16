@@ -123,7 +123,8 @@ func _lobby() -> void:
 	if net.room != "":
 		_button("resume","Resume  ·  "+net.room,mid+Vector2(0,207*u),312*u,49*u)
 	var msg := net.notice if net.pending == "" else "Connecting…"
-	_text(mid+Vector2(0,260*u),msg,16*u,colors.danger,360*u)
+	if dialog != "join":
+		_text(mid+Vector2(0,260*u),msg,16*u,colors.danger,360*u)
 
 func _square(i: int) -> Rect2:
 	var k := i if net.view.seat == 0 else 63-i
@@ -238,7 +239,8 @@ func _modal() -> void:
 			_button(key,key,m+Vector2((i%3-1)*103,i/3*57-81)*u,94*u,49*u)
 		_button("cancel","Cancel",m+Vector2(-79,153)*u,142*u,49*u)
 		_button("go","Join",m+Vector2(79,153)*u,142*u,49*u,code.length()==6)
-		_text(m+Vector2(0,202)*u,net.notice,15*u,colors.danger,310*u)
+		var message := net.notice if net.pending == "" else "Connecting…"
+		_text(m+Vector2(0,202)*u,message,15*u,colors.danger,310*u)
 	elif dialog == "resign":
 		_text(m-Vector2(0,41*u),"Resign this game?",24*u,colors.text,302*u,true)
 		_button("cancel","Play on",m+Vector2(-79,40)*u,142*u,49*u,true)
