@@ -19,6 +19,8 @@ func _ready() -> void:
 	elif OS.get_environment("BOARDMIND_URL").begins_with("http://127.0.0.1:"):
 		site = OS.get_environment("BOARDMIND_URL")
 	add_child(_http)
+	if OS.has_feature("web"):
+		_http.accept_gzip = false
 	_http.timeout = 8
 	_http.request_completed.connect(_done)
 	var cfg := ConfigFile.new()
