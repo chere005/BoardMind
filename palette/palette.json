@@ -3,24 +3,24 @@
   "version": 1,
   "roles": {
     "background": {
-      "light": "#f8f6f0",
-      "dark": "#101a1c"
+      "light": "#f8f5ff",
+      "dark": "#161121"
     },
     "surface": {
       "light": "#ffffff",
-      "dark": "#19272a"
+      "dark": "#251d35"
     },
     "border": {
-      "light": "#dedbd2",
-      "dark": "#314346"
+      "light": "#d4c7ea",
+      "dark": "#53436f"
     },
     "text": {
-      "light": "#192c2b",
-      "dark": "#fbf2dc"
+      "light": "#261c3a",
+      "dark": "#f8f3ff"
     },
     "text-muted": {
-      "light": "#4d6261",
-      "dark": "#b7c9c8"
+      "light": "#62556f",
+      "dark": "#cfc2e2"
     },
     "heading-1": {
       "light": "#23408e",
@@ -39,8 +39,8 @@
       "dark": "#78aef5"
     },
     "accent": {
-      "light": "#145d51",
-      "dark": "#93dfc1"
+      "light": "#6038b8",
+      "dark": "#c4a5ff"
     },
     "code-text": {
       "light": "#1c1c1e",
@@ -60,27 +60,27 @@
     },
     "button": {
       "light": "#ffffff",
-      "dark": "#092b26"
+      "dark": "#21113d"
     },
     "light": {
-      "light": "#f0dfbc",
-      "dark": "#f0dfbc"
+      "light": "#eee3fc",
+      "dark": "#dfd1f5"
     },
     "dark": {
-      "light": "#568479",
-      "dark": "#48786e"
+      "light": "#74529a",
+      "dark": "#654893"
     },
     "frame": {
-      "light": "#233c38",
-      "dark": "#253c3b"
+      "light": "#342150",
+      "dark": "#342350"
     },
     "brass": {
       "light": "#d8af6b",
       "dark": "#deb875"
     },
     "last": {
-      "light": "#e9c56b",
-      "dark": "#e9c56b"
+      "light": "#edb857",
+      "dark": "#edb857"
     },
     "pick": {
       "light": "#ffd873",
@@ -91,12 +91,12 @@
       "dark": "#ff8888"
     },
     "alarm": {
-      "light": "#cb4b46",
-      "dark": "#cb4b46"
+      "light": "#ac233b",
+      "dark": "#ac233b"
     },
     "dot": {
-      "light": "#10382d",
-      "dark": "#10382d"
+      "light": "#201333",
+      "dark": "#201333"
     }
   },
   "colors": {

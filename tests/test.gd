@@ -33,6 +33,11 @@ func run() -> void:
 		app.set_theme_mode(dark)
 		for key in roles:
 			require(app.colors[key] == Color(roles[key]["dark" if dark else "light"]),key)
+		var c: Dictionary = app.colors
+		for fill: Color in [c.light,c.dark,c.pick,c.alarm,c.light.lerp(c.last,0.62),c.dark.lerp(c.last,0.62)]:
+			var bg := fill.srgb_to_linear().get_luminance()
+			var fg: float = app._square_ink(fill).srgb_to_linear().get_luminance()
+			require((maxf(bg,fg)+0.05)/(minf(bg,fg)+0.05) >= 4.5,"board contrast on "+fill.to_html())
 	require(app.pieces.size()==12,"piece set")
 	var host=app.net
 	await request(host,"create")

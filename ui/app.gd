@@ -185,6 +185,10 @@ func _table(v: Dictionary) -> void:
 		_button("draw",draw_label,Vector2(x-s*0.26,y),s*0.48,46*u,v.offer == 1-v.seat)
 		_button("resign","Resign",Vector2(x+s*0.26,y),s*0.48,46*u)
 
+func _square_ink(fill: Color) -> Color:
+	# Check and move highlights change the background behind coordinates and targets.
+	return colors.dot if fill.srgb_to_linear().get_luminance() > 0.18 else colors.light
+
 func _board(v: Dictionary) -> void:
 	var s := board.size.x/8
 	_box(board.grow(8*u),colors.frame,11*u)
@@ -207,7 +211,7 @@ func _board(v: Dictionary) -> void:
 		if v.check and p == ("K" if v.turn == 0 else "k"):
 			fill = colors.alarm
 		draw_rect(r.grow(0.35),fill)
-		var ink: Color = colors.frame if light else colors.light
+		var ink := _square_ink(fill)
 		var k := i if v.seat == 0 else 63-i
 		if k%8 == 0:
 			_text(r.position+Vector2(0.09,0.12)*s,str(8-i/8),s*0.19,ink,s*0.18,true)
@@ -216,7 +220,7 @@ func _board(v: Dictionary) -> void:
 		if p != "." and not (dragging and drag == i):
 			_piece(p,r.get_center(),s*0.90)
 		if i in targets:
-			draw_circle(r.get_center(),s*(0.115 if p == "." else 0.44),Color(colors.dot,0.73),p == ".", -1.0 if p == "." else s*0.065,true)
+			draw_circle(r.get_center(),s*(0.115 if p == "." else 0.44),ink,p == ".", -1.0 if p == "." else s*0.065,true)
 	if dragging and drag >= 0:
 		_piece(v.board[drag],pointer,s*1.14)
 

@@ -2,7 +2,7 @@
 # iPhone lane: export iOS preset, theme-follow launch screen, build, install.
 # Usage: tools/ios.sh [build dir] [--patch-only]   (stops after export + patch; no mount needed with a dir)
 # Default dir is on the mounted SPACE build area.
-# Godot writes one fixed launch colour; the patch swaps it for a dark (#0f1115)/light (#f6f5f2) set matching Style.
+# Read both launch backgrounds from the same palette as the game.
 # Needs Godot 4.6 iOS template, Xcode, a signed-in Apple Development team.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,7 +35,8 @@ def entry(h, mode=None):
     if mode:
         e["appearances"] = [{"appearance": "luminosity", "value": mode}]
     return e
-dark, light = "101A1C", "F8F6F0"
+background = json.loads(pathlib.Path("palette/palette.json").read_text())["roles"]["background"]
+dark, light = background["dark"][1:], background["light"][1:]
 colorset = root / "Images.xcassets/LaunchBackground.colorset"
 colorset.mkdir(parents=True, exist_ok=True)
 (colorset / "Contents.json").write_text(json.dumps({
