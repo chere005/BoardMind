@@ -61,6 +61,9 @@ for arch in arm64 x86_64; do
   xcrun notarytool submit "build/notarize-$arch.zip" --keychain-profile "$profile" --wait > "build/notarize-$arch.log" 2>&1 \
     && grep -q "status: Accepted" "build/notarize-$arch.log" || { cat "build/notarize-$arch.log" >&2; echo "$arch was not notarized" >&2; exit 1; }
   xcrun stapler staple "$thin" > /dev/null
+  xcrun stapler validate "$thin" > /dev/null
+  codesign --verify --deep --strict "$thin"
+  spctl --assess --type execute "$thin"
   ditto -c -k --keepParent "$thin" "$dl/BoardMind-$version-macOS-$arch.zip"
 done
 cp build/web/COPYRIGHT.txt build/windows/
@@ -77,7 +80,7 @@ release = {"tag_name": version, "published_at": time.strftime("%Y-%m-%dT%H:%M:%S
 PY
 
 echo "== publish $url/"
-# Upload beside live, verify, swap; keep one previous copy.
+# Upload beside live, verify and swap. Retain the previous version and its links.
 stage=$(ssh -o BatchMode=yes "$host" 'mktemp -d /home/protected/boardmind-stage.XXXXXXXX')
 case "$stage" in
   /home/protected/boardmind-stage.????????) ;;
@@ -87,7 +90,7 @@ trap 'ssh -o BatchMode=yes "$host" rm -rf "$stage"; unlink build' EXIT
 rsync -rptz -e 'ssh -o BatchMode=yes' build/web/ "$host:$stage/"
 ssh -o BatchMode=yes "$host" sh -s -- "$stage" <<'REMOTE'
 set -eu
-stage=$1 live=/home/public/boardmind previous=/home/protected/boardmind-previous
+stage=$1 live=/home/public/boardmind previous=/home/protected/boardmind-previous-${stage##*.}
 test -s "$stage/index.html" && test -s "$stage/index.wasm" && test -s "$stage/index.pck" && test -s "$stage/downloads/release.json"
 php -l "$stage/api.php"
 php -l "$stage/chess.php"
@@ -95,9 +98,14 @@ mkdir -p /home/protected/boardmind-data
 chgrp web /home/protected/boardmind-data
 chmod 770 /home/protected/boardmind-data
 chmod 755 "$stage"
-rm -rf "$previous"
+test ! -e "$previous"
 if [ -e "$live" ]; then
   test -d "$live" && test ! -L "$live"
+  for archive in "$live"/downloads/*.zip; do
+    test -f "$archive" || continue
+    test ! -e "$stage/downloads/${archive##*/}"
+    cp -p "$archive" "$stage/downloads/"
+  done
   mv "$live" "$previous"
 fi
 mv "$stage" "$live" || { if [ -d "$previous" ]; then mv "$previous" "$live"; fi; exit 1; }
@@ -122,10 +130,13 @@ fi
 ditto "$app" /Applications/BoardMind.app
 codesign --verify --deep --strict /Applications/BoardMind.app
 
+# Refresh the installer's manifest cache after checking the published files.
+ssh -o BatchMode=yes "$host" 'touch /home/protected/installers-refresh'
+
 echo "== tag and push $version"
 git tag "$version"
 git push --atomic origin main "$version"
 echo "Released $version: $url/"
 
 echo "== iPhone"
-tools/ios.sh
+tools/ios.sh "$dest/ios"
