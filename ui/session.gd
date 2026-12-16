@@ -41,7 +41,7 @@ func send(action: String, argument := "") -> void:
 		_http.cancel_request()
 	elif pending != "":
 		return
-	var data := {"action":action, "token":token, "room":room, "version":int(view.get("version",0))}
+	var data := {"action":action, "game":argument if action=="create" and argument!="" else "chess", "token":token, "room":room, "version":int(view.get("version",0))}
 	if action == "join":
 		data.room = argument
 	if action == "move":

@@ -59,5 +59,23 @@ func run() -> void:
 	await request(other,"poll")
 	await request(other,"draw")
 	require(other.view.result=="Draw by agreement","draw")
+	for kind in ["mancala","backgammon"]:
+		await request(host,"create",kind)
+		await request(other,"join",host.room)
+		await request(host,"poll")
+		require(host.view.game == kind and other.view.game == kind,kind+" room")
+		var mover = host if host.view.turn==0 else other
+		var peer = other if mover==host else host
+		var key = mover.view.legal.keys()[0]
+		await request(mover,"move",key)
+		await request(peer,"poll")
+		require(peer.view.board==mover.view.board and peer.view.last.size()==2,kind+" move")
+		await request(peer,"resign")
+		await request(mover,"poll")
+		require(mover.view.result.ends_with("resignation"),kind+" resignation")
+		await request(mover,"again")
+		await request(peer,"poll")
+		await request(peer,"again")
+		require(peer.view.game==kind and peer.view.result=="" and peer.view.last.is_empty(),kind+" rematch")
 	print("BoardMind clients: ", "FAILED" if failed else "passed")
 	quit(1 if failed else 0)

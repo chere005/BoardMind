@@ -5,7 +5,7 @@ The shared `dtp` and `tdtp` definitions, authorization, and installed result app
 @~/GIT/AgentSuite/AGENTS.md
 <!-- AgentSuite:reference:end -->
 
-- BoardMind uses Godot 4.6 on all targets. Keep the chess rules in server/chess.php and table membership in server/api.php.
+- BoardMind uses Godot 4.6 on all targets. Keep game rules in server/{chess,backgammon,mancala}.php and table membership in server/api.php.
 - Update README.md with controls, files and rules.
 - Run tools/test.sh against disposable loopback rooms only.
 - Release from clean main with tools/dtp.sh and an untagged config/version.

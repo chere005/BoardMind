@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 php tests/chess.php
+php tests/tables.php
 tmp=$(mktemp -d)
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 BOARDMIND_DATA="$tmp" php -S "127.0.0.1:$port" -t server >"$tmp/server.log" 2>&1 &

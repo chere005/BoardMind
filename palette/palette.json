@@ -97,6 +97,46 @@
     "dot": {
       "light": "#10382d",
       "dark": "#10382d"
+    },
+    "ivory": {
+      "light": "#fff2d2",
+      "dark": "#fff2d2"
+    },
+    "ebony": {
+      "light": "#192431",
+      "dark": "#192431"
+    },
+    "well": {
+      "light": "#3c241b",
+      "dark": "#3c241b"
+    },
+    "wood": {
+      "light": "#905535",
+      "dark": "#905535"
+    },
+    "wood_edge": {
+      "light": "#d59b61",
+      "dark": "#d59b61"
+    },
+    "jade": {
+      "light": "#74e3c3",
+      "dark": "#74e3c3"
+    },
+    "amber": {
+      "light": "#ffb444",
+      "dark": "#ffb444"
+    },
+    "rose": {
+      "light": "#ff846b",
+      "dark": "#ff846b"
+    },
+    "felt": {
+      "light": "#16473e",
+      "dark": "#16473e"
+    },
+    "terracotta": {
+      "light": "#cc6449",
+      "dark": "#cc6449"
     }
   },
   "colors": {

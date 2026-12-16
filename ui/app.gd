@@ -1,6 +1,7 @@
 extends Control
 
 const Pieces := preload("res://ui/pieces.gd")
+const Boards := preload("res://ui/boards.gd")
 const Session := preload("res://ui/session.gd")
 const START := "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR"
 const SIDES := ["White","Black"]
@@ -109,19 +110,27 @@ func _draw() -> void:
 
 func _lobby() -> void:
 	var mid := area.get_center()
-	var m := mid - Vector2(0,160*u)
-	_box(Rect2(m-Vector2(156,76)*u,Vector2(312,152)*u),colors.frame,18*u)
-	for i in 5:
-		var pt := m+Vector2((i-2)*57,0)*u
-		var high := 1.0-absf(i-2)*0.17
-		_piece("rNKBr"[i],pt+Vector2(0,22-33*high)*u,92*u*high)
-	draw_line(m+Vector2(-127,43)*u,m+Vector2(127,43)*u,colors.brass,2*u,true)
-	_text(mid-Vector2(0,34*u),"BoardMind",44*u,colors.text,330*u,true)
-	_text(mid+Vector2(0,6*u),"C H E S S     /     T W O   P L A Y E R S",12*u,colors.accent,330*u,true)
-	_button("create","Create a table",mid+Vector2(0,74*u),312*u,54*u,true)
-	_button("join","Join with code",mid+Vector2(0,141*u),312*u,54*u)
+	_text(mid-Vector2(0,250*u),"BoardMind",43*u,colors.text,330*u,true)
+	_text(mid-Vector2(0,207*u),"C R E A T E    A    T A B L E",13*u,colors.accent,320*u,true)
+	var art := Boards.new(self)
+	for i in 3:
+		var game: String = ["chess","backgammon","mancala"][i]
+		var pos := mid+Vector2(0,(i-1)*91-46)*u
+		var rect := Rect2(pos-Vector2(166,40)*u,Vector2(332,80)*u)
+		hits[game]=rect
+		_box(rect,colors.frame,15*u,colors.brass)
+		var pt := pos-Vector2(119*u,0)
+		match i:
+			0: _piece("N",pt,67*u)
+			1:
+				art._token(pt-Vector2(9,6)*u,21*u,false)
+				art._die(pt+Vector2(10,8)*u,34*u,5)
+			2: art._seeds(pt,27*u,6,true)
+		_text(pos+Vector2(14*u,0),game.capitalize(),23*u,colors.ivory,176*u,true)
+		_text(pos+Vector2(141*u,0),"›",33*u,colors.brass,22*u)
+	_button("join","Join with code",mid+Vector2(0,143*u),332*u,55*u,true)
 	if net.room != "":
-		_button("resume","Resume  ·  "+net.room,mid+Vector2(0,207*u),312*u,49*u)
+		_button("resume","Resume  ·  "+net.room,mid+Vector2(0,209*u),332*u,49*u)
 	var msg := net.notice if net.pending == "" else "Connecting…"
 	_text(mid+Vector2(0,260*u),msg,16*u,colors.danger,360*u)
 
@@ -138,6 +147,7 @@ func _index(point: Vector2) -> int:
 	return i if net.view.seat == 0 else 63-i
 
 func _table(v: Dictionary) -> void:
+	var game: String = v.get("game","chess")
 	var mid := area.get_center()
 	var s := minf(area.size.x-28*u,area.size.y-238*u)
 	board = Rect2(mid-Vector2(s/2,s/2+4*u),Vector2.ONE*s)
@@ -145,10 +155,10 @@ func _table(v: Dictionary) -> void:
 	var bottom := board.end.y
 	var x := mid.x
 	_button("leave","Tables",Vector2(board.position.x+40*u,top-86*u),80*u,36*u)
-	_text(Vector2(x,top-86*u),"BoardMind",21*u,colors.text,s-205*u,true)
+	_text(Vector2(x,top-86*u),game.capitalize(),21*u,colors.text,s-205*u,true)
 	_button("copy","Copied" if copied else v.room,Vector2(board.end.x-49*u,top-86*u),98*u,36*u)
 	var status: String = "Your move" if v.seat == v.turn else SIDES[int(v.turn)]+" to move"
-	if v.check:
+	if v.get("check",false):
 		status += "  ·  Check"
 	if not v.ready:
 		status = "Share code " + v.room
@@ -159,10 +169,24 @@ func _table(v: Dictionary) -> void:
 	if net.notice != "":
 		status = net.notice
 	_text(Vector2(x,top-37*u),status,22*u,colors.accent,s,true)
-	_board(v)
+	match game:
+		"chess": _board(v)
+		"mancala": Boards.new(self).mancala(v,board)
+		"backgammon": Boards.new(self).backgammon(v,board,picked)
 	var info: String = "You play "+SIDES[int(v.seat)]
 	if not v.ready:
 		info = "Tap the code to copy the invite link"
+	elif game == "backgammon":
+		info = "Off  %d – %d" % [v.off[int(v.seat)],v.off[1-int(v.seat)]]
+		if v.note != "":
+			info += "   ·   "+v.note
+		elif not v.dice.is_empty() and v.turn == v.seat:
+			info += "   ·   " + ("Choose destination" if picked>=0 else "Select a marked point")
+	elif game == "mancala":
+		if v.note != "":
+			info = v.note
+		elif v.turn == v.seat and v.result == "":
+			info = "Tap a lit pit in your bottom row"
 	elif v.ply > 0:
 		var moves := PackedStringArray()
 		for i in range(maxi(0,v.history.size()-4),v.history.size()):
@@ -251,7 +275,8 @@ func _modal() -> void:
 func _action(id: String) -> void:
 	net.notice = ""
 	match id:
-		"create","again","draw": net.send(id)
+		"chess","mancala","backgammon": net.send("create",id)
+		"again","draw","roll": net.send(id)
 		"leave": net.leave()
 		"join":
 			code = ""
@@ -273,7 +298,12 @@ func _action(id: String) -> void:
 			net.send("resign")
 			dialog = ""
 		_:
-			if dialog == "join" and code.length()<6:
+			if id.begins_with("point"):
+				var n := int(id.substr(5))
+				picked = -1 if picked == n else n
+			elif id.begins_with("pit") or id.contains("-"):
+				net.send("move",id)
+			elif dialog == "join" and code.length()<6:
 				code += id
 			elif dialog.begins_with("promote"):
 				net.send("move",dialog.substr(7)+id)
@@ -309,6 +339,8 @@ func _gui_input(event: InputEvent) -> void:
 				_action(id)
 				return
 		if dialog != "" or i<0 or net.view.is_empty():
+			return
+		if net.view.get("game","chess") != "chess":
 			return
 		if not _move(i):
 			var old := picked
