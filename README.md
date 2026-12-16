@@ -11,5 +11,5 @@ Tap a piece and a destination or drag. Tap the king then its destination to cast
 - server/api.php serializes table changes under a lock. Only the two seated tokens can read a table. The server stores hashes and the current game outside the web root.
 - server/chess.php generates legal moves and notation. Draws can be claimed on the current position after three repetitions or 50 moves. Five repetitions and 75 moves are automatic.
 - tests/chess.php checks move counts and special cases. tests/test.gd plays two native clients through a local game and rematch. tools/test.sh runs both with isolated storage.
-- tools/icons.gd generates platform icons from icon.svg. tools/notices.gd supplies Godot notices.
+- Run `godot --headless --path . -s tools/icons.gd` to generate the pale yellow BM platform icons from `icon.svg`. tools/notices.gd supplies Godot notices.
 - tools/dtp.sh runs preflight, exports into the mounted SPACE build area, signs and notarizes separate Mac downloads, publishes the website and release.json while retaining previous download links, installs the universal Mac app, tags and pushes. tools/ios.sh builds the signed iOS app and uses BOARDMIND_PHONE for an explicit installation target.
