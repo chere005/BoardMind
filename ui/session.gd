@@ -131,6 +131,7 @@ func _done(result: int, status: int, _headers: PackedStringArray, body: PackedBy
 		_failed(action, str(data.error))
 	elif data.has("board") and complete(data):
 		view = data
+		view.last = view.last.map(func(i: Variant) -> int: return int(i) if i is float else -1)  # JSON numbers are floats; `in` needs ints
 		room = view.room
 		set_process(true)
 		if path != "":

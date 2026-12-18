@@ -138,7 +138,7 @@ function view(array $r, string $id, string $code): array {
     return [
         'game'=>'chess','room'=>$code,'seat'=>$seat,'turn'=>$turn,'ready'=>$ready,'board'=>$g->board,
         'check'=>$g->check(),'legal'=>$canMove?$g->legal():[],
-        'history'=>array_slice($r['history'],-10),'ply'=>count($r['history']),
+        'history'=>$r['history'],'ply'=>count($r['history']),
     ] + array_intersect_key($r,array_flip(['version','last','result','offer','claim','again']));
 }
 

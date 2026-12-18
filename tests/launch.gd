@@ -31,6 +31,7 @@ func _initialize() -> void:
 		await _boot_file(size)
 		await _website(size, port)
 		await _ways_out(size, port)
+		await _move_list(size, port)
 	_server.stop()
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
@@ -118,6 +119,15 @@ func _key(code: Key) -> void:
 func _frames(n := 2) -> void:
 	for i in n:
 		await process_frame
+
+func _wheel(view: Control, at: Vector2, up: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN
+	e.pressed = true
+	e.factor = 1.0
+	e.position = view.global_position + at
+	e.global_position = e.position
+	root.push_input(e)
 
 func _until(done: Callable, ms := 12000) -> void:
 	var since := Time.get_ticks_msec()
@@ -342,6 +352,68 @@ func _ways_out(size: Vector2i, port: int) -> void:
 	_check(where + "Escape then leaves the table for the lobby", _lobby(app) and not net.is_processing())
 	_click(app, Vector2(size.x / 2.0, size.y / 2.0))
 	_check(where + "the lobby stays where the table was", app.net.view.is_empty() or app.net.pending != "")
+	net.leave()
+	await _close(app)
+	DirAccess.remove_absolute(_seat)
+
+# The chess table's status says whose move it is without naming colours, and its move list opens from the
+# status row, lists the whole game numbered with the newest move in view, scrolls, and closes on the
+# control, a tap outside or Escape (before Escape leaves the table).
+func _move_list(size: Vector2i, port: int) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	DirAccess.remove_absolute(_seat)
+	var app := await _open(port)
+	var net = app.net
+	var moves: Array = []
+	for k in 41:
+		moves.append(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "O-O", "exd8=Q+"][k % 8] + str(k))
+	_answer = func(_r: Dictionary) -> Array:
+		return [200, _table().replace("\"history\":[]", "\"history\":" + JSON.stringify(moves)).replace("\"ply\":0", "\"ply\":41").replace("\"turn\":0", "\"turn\":1").replace("\"legal\":[]", "\"legal\":{\"a2a3\":[48,40,\"\"]}")]
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	var said := " / ".join(app.texts)
+	_check(where + "the chess table never says which colour you play", not said.contains("You play") and not said.contains("White") and not said.contains("Black"))
+	_check(where + "the status says whose move it is", app.texts.has("Their move"))
+	_check(where + "the move list starts closed with its control in the status row", not app.moves_open and app.hits.has("moves") and not app._moves_view.visible)
+	_click(app, app.hits["moves"].get_center())
+	await _frames()
+	_check(where + "tapping the control opens the move list", app.moves_open and app._moves_view.visible and app.moves_rect.size.y > 0)
+	var rows: Array = app.move_rows(net.view)
+	var whole := rows.size() == 21
+	for k in rows.size():
+		whole = whole and rows[k][0] == k + 1 and rows[k][1] == moves[2 * k] and rows[k][2] == (moves[2 * k + 1] if 2 * k + 1 < moves.size() else "")
+	_check(where + "the list holds every move, numbered in pairs", whole)
+	_check(where + "it opens on the newest move", app.texts.has("21.") and app.texts.has(moves.back()) and app.moves_scroll == 0.0)
+	_check(where + "a long game does not fit at once", not app.texts.has("1.") and app._moves_max > 0)
+	for k in 30:
+		_wheel(app, app.moves_rect.get_center(), true)
+	await _frames()
+	_check(where + "the wheel scrolls back to the first move", app.moves_scroll == app._moves_max and app.texts.has("1.") and app.texts.has(moves[0]))
+	_click(app, app.moves_rect.get_center())
+	await _frames()
+	_check(where + "a tap inside the list keeps it open", app.moves_open)
+	_key(KEY_ESCAPE)
+	await _frames()
+	_check(where + "Escape closes the list and stays at the table", not app.moves_open and not app._moves_view.visible and not net.view.is_empty())
+	_click(app, app.hits["moves"].get_center())
+	await _frames()
+	_check(where + "and it opens again on the newest move", app.moves_open and app.moves_scroll == 0.0)
+	_click(app, app.hits["moves"].get_center())
+	await _frames()
+	_check(where + "tapping the control again closes it", not app.moves_open)
+	_click(app, app.hits["moves"].get_center())
+	await _frames()
+	_click(app, app._square(48).get_center())
+	await _frames()
+	_check(where + "a tap outside closes it and does nothing else", not app.moves_open and app.picked == -1 and not net.view.is_empty())
+	_click(app, app._square(48).get_center())
+	await _frames()
+	_check(where + "and the board answers again once it is closed", app.picked == 48)
+	_key(KEY_ESCAPE)
+	_key(KEY_ESCAPE)
+	await _frames()
+	_check(where + "with the list closed Escape leaves the table", _lobby(app))
 	net.leave()
 	await _close(app)
 	DirAccess.remove_absolute(_seat)
