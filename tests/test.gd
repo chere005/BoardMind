@@ -18,6 +18,7 @@ func request(net, action: String, arg := "") -> void:
 	require(net.notice == "",action+" "+net.notice)
 
 func run() -> void:
+	load("res://ui/app.gd").start_path = ""  # never touch the real start.cfg
 	var app = load("res://main.tscn").instantiate()
 	require(app.net._http.accept_gzip != OS.has_feature("web"),"HTTP gzip decoding")
 	var other = load("res://ui/session.gd").new()

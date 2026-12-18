@@ -1,3 +1,8 @@
+## The whole app: draws the lobby, the table and the dialogs from `net.view` (empty = the lobby), and is
+## the only thing that changes what is shown. It always opens on the lobby: a table is only ever shown
+## after the website has sent a whole view, and a view that stops being whole, or ends, brings it back.
+## Writes start_path, the settings Godot reads at the next launch before it makes the window (theme
+## colour, desktop window rect), so nothing flashes.
 extends Control
 
 const Pieces := preload("res://ui/pieces.gd")
@@ -5,6 +10,10 @@ const Boards := preload("res://ui/boards.gd")
 const Session := preload("res://ui/session.gd")
 const START := "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR"
 const SIDES := ["White","Black"]
+
+## Boot settings read next launch (project_settings_override); "" disables (tests).
+static var start_path := "user://start.cfg"
+
 var net := Session.new()
 var pieces := {}
 var colors := {}
@@ -21,6 +30,7 @@ var area := Rect2()
 var copied := false
 var _version := -1
 var u := 1.0
+var _boot_bg: Color = ProjectSettings.get_setting("application/boot_splash/bg_color")  # what this launch started with
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -36,11 +46,56 @@ func _ready() -> void:
 			code = invite
 			dialog = "join"
 	elif not OS.has_feature("mobile"):
-		get_window().min_size = Vector2i(340,500)
+		var w := get_window()  # pixels at the largest display scale
+		w.min_size = Vector2i(Vector2(340,500)*DisplayServer.screen_get_max_scale())
+		_fit_window(w)
+	_wake()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_IN and is_node_ready():
-		_theme()
+	if not is_node_ready():
+		return  # macOS sends focus/resize before _ready()
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST:
+			_remember()
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
+			_theme()
+			_wake()
+
+## Draws every frame briefly, then only on change (low_processor_mode).
+## Without it launch/resume can sit on black until first touch (iOS keeps the launch screen up).
+func _wake() -> void:
+	OS.low_processor_usage_mode = false
+	get_tree().create_timer(1.5).timeout.connect(func() -> void: OS.low_processor_usage_mode = true)
+
+## Writes start_path (boot settings); keeps the old window rect while fullscreen/minimised.
+func _remember() -> void:
+	if start_path.is_empty() or OS.has_feature("web"):
+		return
+	var c := ConfigFile.new()
+	c.load(start_path)
+	_boot_bg = colors.background
+	c.set_value("application","boot_splash/bg_color",_boot_bg)
+	c.set_value("rendering","environment/defaults/default_clear_color",_boot_bg)
+	var w := get_window()
+	if not OS.has_feature("mobile") and w.mode == Window.MODE_WINDOWED:
+		var tag := "."+OS.get_name().to_lower()  # beats project.godot's tagged first-launch size
+		c.set_value("display","window/size/window_width_override"+tag,w.size.x)
+		c.set_value("display","window/size/window_height_override"+tag,w.size.y)
+		c.set_value("display","window/size/initial_position_type",0)
+		c.set_value("display","window/size/initial_position",w.position)
+	c.save(start_path)
+
+## Moves an off-screen window (its screen is gone) to the primary screen, shrunk to fit.
+func _fit_window(w: Window) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var outer := Rect2i(w.position,w.get_size_with_decorations())
+	for s in DisplayServer.get_screen_count():
+		if DisplayServer.screen_get_usable_rect(s).encloses(outer):
+			return
+	var room := DisplayServer.screen_get_usable_rect(DisplayServer.get_primary_screen()).size-(outer.size-w.size)
+	w.size = Vector2i(mini(w.size.x,room.x),mini(w.size.y,room.y))
+	w.move_to_center()
 
 func _theme() -> void:
 	var dark := DisplayServer.is_dark_mode()
@@ -52,6 +107,8 @@ func set_theme_mode(dark: bool) -> void:
 	var roles: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://palette/palette.json")).roles
 	for key in roles:
 		colors[key] = Color(roles[key]["dark" if dark else "light"])
+	if colors.background != _boot_bg:
+		_remember()
 	queue_redraw()
 
 func _refresh() -> void:
@@ -63,6 +120,9 @@ func _refresh() -> void:
 		dragging = false
 		dialog = ""
 		copied = false
+	if net.view.is_empty() and dialog != "join":
+		dialog = ""  # a question about a table never outlives the table
+		picked = -1
 	queue_redraw()
 
 func _box(r: Rect2, color: Color, radius: float, edge := Color.TRANSPARENT) -> void:
@@ -86,7 +146,7 @@ func _text(pos: Vector2, label: String, px: float, ink: Color, width: float, str
 func _button(id: String, label: String, center: Vector2, w: float, h: float, primary := false) -> void:
 	var r := Rect2(center-Vector2(w,h)/2,Vector2(w,h))
 	hits[id]=r
-	_box(r,colors.accent if primary else colors.surface, h*0.25,Color.TRANSPARENT if primary else colors.border)
+	_box(r,colors.accent if primary else colors.key, h*0.25,Color.TRANSPARENT if primary else colors.border)
 	_text(center,label,h*0.37,colors.button if primary else colors.text,w*0.86,true)
 
 func _piece(p: String, pos: Vector2, side: float) -> void:
@@ -105,12 +165,12 @@ func _draw() -> void:
 		_lobby()
 	else:
 		_table(net.view)
-	if dialog != "":
+	if dialog != "" and (dialog == "join" or not net.view.is_empty()):
 		_modal()
 
 func _lobby() -> void:
 	var mid := area.get_center()
-	_text(mid-Vector2(0,275*u),"BoardMind",43*u,colors.text,330*u,true)
+	_text(mid-Vector2(0,275*u),"BoardMind",43*u,colors["heading-1"],330*u,true)
 	_button("solo","Vs AI",mid+Vector2(-84,-211)*u,158*u,44*u,net.solo)
 	_button("friend","Two players",mid+Vector2(84,-211)*u,158*u,44*u,not net.solo)
 	var art := Boards.new(self)
@@ -119,7 +179,7 @@ func _lobby() -> void:
 		var pos := mid+Vector2(0,(i-1)*91-46)*u
 		var rect := Rect2(pos-Vector2(166,40)*u,Vector2(332,80)*u)
 		hits[game]=rect
-		_box(rect,colors.frame,15*u,colors.brass)
+		_box(rect,colors.key,15*u,colors.border)
 		var pt := pos-Vector2(119*u,0)
 		match i:
 			0: _piece("N",pt,67*u)
@@ -127,17 +187,19 @@ func _lobby() -> void:
 				art._token(pt-Vector2(9,6)*u,21*u,false)
 				art._die(pt+Vector2(10,8)*u,34*u,5)
 			2: art._seeds(pt,27*u,6,true)
-		_text(pos+Vector2(14*u,0),game.capitalize(),23*u,colors.ivory,176*u,true)
-		_text(pos+Vector2(141*u,0),"›",33*u,colors.brass,22*u)
+		_text(pos+Vector2(14*u,0),game.capitalize(),23*u,colors.text,176*u,true)
+		_text(pos+Vector2(141*u,0),"›",33*u,colors.accent,22*u)
 	if net.solo:
 		_button("skill","AI · "+["Easy","Medium","Hard"][net.skill]+" ›",mid+Vector2(0,143)*u,332*u,55*u,true)
 	else:
 		_button("join","Join with code",mid+Vector2(0,143*u),332*u,55*u,true)
 	if net.room != "":
 		_button("resume","Resume  ·  "+net.room,mid+Vector2(0,209*u),332*u,49*u)
-	var msg := net.notice if net.pending == "" else "Connecting…"
 	if dialog != "join":
-		_text(mid+Vector2(0,260*u),msg,16*u,colors.danger,360*u)
+		if net.pending in ["","poll"]:
+			_text(mid+Vector2(0,260*u),net.notice,16*u,colors.danger,360*u)
+		else:
+			_button("stop","Connecting…  Cancel",mid+Vector2(0,264*u),200*u,36*u)
 
 func _square(i: int) -> Rect2:
 	var k := i if net.view.seat == 0 else 63-i
@@ -145,7 +207,7 @@ func _square(i: int) -> Rect2:
 	return Rect2(board.position+Vector2(k%8,k/8)*s,Vector2.ONE*s)
 
 func _index(point: Vector2) -> int:
-	if not board.has_point(point):
+	if net.view.is_empty() or not board.has_point(point):  # board is left over from the last table
 		return -1
 	var cell := Vector2i((point-board.position)*8/board.size.x)
 	var i := cell.x+8*cell.y
@@ -266,10 +328,10 @@ func _board(v: Dictionary) -> void:
 
 func _modal() -> void:
 	hits.clear()
-	draw_rect(area,Color(colors.frame,0.76))
+	draw_rect(area,Color(colors.background,0.85))
 	var m := area.get_center()
 	var h := 466 if dialog == "join" else 210
-	_box(Rect2(m-Vector2(171,h/2)*u,Vector2(342,h)*u),colors.background,18*u)
+	_box(Rect2(m-Vector2(171,h/2)*u,Vector2(342,h)*u),colors.surface,18*u,colors.border)
 	if dialog == "join":
 		_text(m-Vector2(0,196*u),"Table code",23*u,colors.text,310*u,true)
 		_text(m-Vector2(0,142*u),code.rpad(6,"·"),36*u,colors.accent,306*u,true)
@@ -278,7 +340,7 @@ func _modal() -> void:
 			_button(key,key,m+Vector2((i%3-1)*103,i/3*57-81)*u,94*u,49*u)
 		_button("cancel","Cancel",m+Vector2(-79,153)*u,142*u,49*u)
 		_button("go","Join",m+Vector2(79,153)*u,142*u,49*u,code.length()==6)
-		var message := net.notice if net.pending == "" else "Connecting…"
+		var message := net.notice if net.pending in ["","poll"] else "Connecting…"
 		_text(m+Vector2(0,202)*u,message,15*u,colors.danger,310*u)
 	elif dialog == "resign":
 		_text(m-Vector2(0,41*u),"Resign this game?",24*u,colors.text,302*u,true)
@@ -296,6 +358,7 @@ func _modal() -> void:
 func _action(id: String) -> void:
 	net.notice = ""
 	match id:
+		"stop": net.cancel()
 		"solo","friend": net.solo = id == "solo"
 		"skill": net.skill = (net.skill + 1) % 3
 		"chess","mancala","backgammon": net.send("create",id)
@@ -311,6 +374,8 @@ func _action(id: String) -> void:
 		"cancel":
 			dialog = ""
 			picked = -1
+			if net.pending not in ["","poll"]:
+				net.cancel()
 		"Clear": code = ""
 		"Delete": code = code.left(maxi(0,code.length()-1))
 		"copy","share":
@@ -347,7 +412,8 @@ func _move(to: int) -> bool:
 	return false
 
 func _gui_input(event: InputEvent) -> void:
-	if net.pending not in ["","poll"]:
+	var waiting: bool = net.pending not in ["","poll"]  # a request is out: only the ways out answer
+	if waiting and not (event is InputEventMouseButton and event.pressed):
 		return
 	if event is InputEventMouseMotion and drag >= 0:
 		pointer = event.position
@@ -359,9 +425,10 @@ func _gui_input(event: InputEvent) -> void:
 	if event.pressed:
 		for id in hits:
 			if hits[id].has_point(event.position):
-				_action(id)
+				if not waiting or id in ["stop","cancel","leave"]:
+					_action(id)
 				return
-		if dialog != "" or i<0 or net.view.is_empty():
+		if waiting or dialog != "" or i<0 or net.view.is_empty():
 			return
 		if net.view.get("game","chess") != "chess":
 			return
@@ -381,10 +448,15 @@ func _gui_input(event: InputEvent) -> void:
 	queue_redraw()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or net.pending not in ["","poll"]:
+	if not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if event.keycode == KEY_ESCAPE:
-		_action("cancel")
+	if event.keycode == KEY_ESCAPE:  # one step back each press: the dialog, the table, then nothing
+		if dialog != "" or picked >= 0 or net.pending not in ["","poll"]:
+			_action("cancel")
+		elif not net.view.is_empty():
+			_action("leave")
+	elif net.pending not in ["","poll"]:
+		return
 	elif dialog == "join":
 		if event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 			_action("go")

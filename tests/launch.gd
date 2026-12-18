@@ -1,0 +1,347 @@
+## Headless checks that BoardMind always opens on the lobby and never strands anyone: a damaged or stale
+## seat.cfg and start.cfg, a website that is down, slow, confused or says the table is gone, and a way
+## out of every dialog and table. No server needed: a tiny answer machine on loopback plays the website.
+## Run: Godot --headless --path . -s tests/launch.gd   (exit code 0 only if every check passes)
+## seat.cfg and start.cfg go to the cache folder, never to user://.
+extends SceneTree
+
+const App := preload("res://ui/app.gd")
+const Session := preload("res://ui/session.gd")
+const START := "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR"
+
+var _failed := 0
+var _started := 0
+var _seat := OS.get_cache_dir().path_join("boardmind-%d-seat.cfg" % OS.get_process_id())
+var _boot := OS.get_cache_dir().path_join("boardmind-%d-start.cfg" % OS.get_process_id())
+var _server := TCPServer.new()
+var _clients: Array = []
+var _answer := Callable()  # func(request: Dictionary) -> [status, body text]; empty = leave the request hanging
+var _seen: Array = []  # the requests the website got
+
+func _initialize() -> void:
+	_started = Time.get_ticks_msec()
+	App.start_path = ""
+	var port := 18770
+	while _server.listen(port, "127.0.0.1") != OK:
+		port += 1
+	_answer = func(_r: Dictionary) -> Array: return [200, "{}"]
+	for size in [Vector2i(393, 852), Vector2i(1280, 800)]:
+		root.size = size
+		await _seat_file(size)
+		await _boot_file(size)
+		await _website(size, port)
+		await _ways_out(size, port)
+	_server.stop()
+	print("%d failed" % _failed)
+	quit(1 if _failed else 0)
+
+# Watchdog: a script error inside an await would otherwise hang the run. Also plays the website.
+func _process(_delta: float) -> bool:
+	if Time.get_ticks_msec() - _started > 90000:
+		print("FAIL  timeout")
+		quit(2)
+	_play_website()
+	return false
+
+func _check(label: String, ok: bool) -> void:
+	print(("ok    " if ok else "FAIL  ") + label)
+	if not ok:
+		_failed += 1
+
+func _play_website() -> void:
+	while _server.is_connection_available():
+		_clients.append({"peer": _server.take_connection(), "data": PackedByteArray()})
+	for c: Dictionary in _clients.duplicate():
+		var peer: StreamPeerTCP = c["peer"]
+		peer.poll()
+		if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			_clients.erase(c)
+			continue
+		var waiting := peer.get_available_bytes()
+		if waiting > 0:
+			var got := peer.get_data(waiting)
+			var data: PackedByteArray = c["data"]
+			data.append_array(got[1])
+			c["data"] = data
+		var text: String = c["data"].get_string_from_utf8()
+		var end := text.find("\r\n\r\n")
+		if end < 0 or c.get("done", false):
+			continue
+		var length := int(text.substr(0, end).to_lower().get_slice("content-length:", 1).get_slice("\r\n", 0).strip_edges())
+		var body := text.substr(end + 4)
+		if body.to_utf8_buffer().size() < length:
+			continue
+		c["done"] = true
+		var request: Variant = JSON.parse_string(body)
+		_seen.append(request)
+		if _answer.is_null():
+			continue  # a website that never answers
+		var reply: Array = _answer.call(request if request is Dictionary else {})
+		if reply[0] == 0:
+			peer.disconnect_from_host()  # a connection that drops
+			_clients.erase(c)
+			continue
+		var bytes: PackedByteArray = str(reply[1]).to_utf8_buffer()
+		var head := "HTTP/1.1 %d X\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % [reply[0], bytes.size()]
+		peer.put_data(head.to_utf8_buffer() + bytes)
+		peer.disconnect_from_host()
+		_clients.erase(c)
+
+func _table(game := "chess", room := "123456") -> String:
+	# as the website sends it: the chess board is one string and no moves is [] rather than {}
+	var data := {"game": game, "room": room, "seat": 0, "turn": 0, "ready": true, "board": START, "check": false, "legal": [], "history": [], "ply": 0, "version": 3, "last": [], "result": "", "offer": -1, "again": -1, "claim": ""}
+	if game == "mancala":
+		data["board"] = [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0]
+		data["note"] = ""
+		data["legal"] = {"pit0": [0]}
+	elif game == "backgammon":
+		data["board"] = range(24).map(func(_i: int) -> int: return 0)
+		data.merge({"bar": [0, 0], "off": [0, 0], "dice": [3, 4], "note": ""})
+	return JSON.stringify(data)
+
+func _click(view: Control, at: Vector2) -> void:
+	for pressed in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = pressed
+		e.position = view.global_position + at
+		e.global_position = e.position
+		root.push_input(e)
+
+func _key(code: Key) -> void:
+	for pressed in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.pressed = pressed
+		root.push_input(e)
+
+func _frames(n := 2) -> void:
+	for i in n:
+		await process_frame
+
+func _until(done: Callable, ms := 12000) -> void:
+	var since := Time.get_ticks_msec()
+	while not done.call() and Time.get_ticks_msec() - since < ms:
+		await process_frame
+
+func _write(path: String, bytes: PackedByteArray) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+
+# A fresh app on this seat file, site and answers; waits for it to draw.
+func _open(site_port := 0) -> Control:
+	var app: Control = load("res://main.tscn").instantiate()
+	app.net.path = _seat
+	root.add_child(app)
+	if site_port > 0:
+		app.net.site = "http://127.0.0.1:%d/" % site_port
+	await _frames()
+	return app
+
+func _close(app: Control) -> void:
+	app.queue_free()
+	await _frames()
+
+func _lobby(app: Control) -> bool:
+	return app.net.view.is_empty() and app.dialog == "" and app.hits.has("chess") and app.hits.has("backgammon") and app.hits.has("mancala")
+
+func _seat_file(size: Vector2i) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	var good := "ab".repeat(24)
+	var cases := {
+		"missing": null,
+		"empty": PackedByteArray(),
+		"text": "this is not a config file [[".to_utf8_buffer(),
+		"binary": PackedByteArray([0, 255, 254, 1, 2, 3, 91, 93, 61]),
+		"wrong kinds": "[seat]\ntoken=5\nroom=[1, 2]\n".to_utf8_buffer(),
+		"short token": ("[seat]\ntoken=\"abc\"\nroom=\"123456\"\n").to_utf8_buffer(),
+		"capital token": ("[seat]\ntoken=\"%s\"\nroom=\"123456\"\n" % good.to_upper()).to_utf8_buffer(),
+		"bad room": ("[seat]\ntoken=\"%s\"\nroom=\"12ab\"\n" % good).to_utf8_buffer(),
+		"a good one": ("[seat]\ntoken=\"%s\"\nroom=\"123456\"\n" % good).to_utf8_buffer(),
+	}
+	for label: String in cases:
+		if cases[label] == null:
+			DirAccess.remove_absolute(_seat)
+		else:
+			_write(_seat, cases[label])
+		var app := await _open()
+		var stale: bool = label == "a good one" or label == "short token" or label == "capital token"
+		_check(where + "a %s seat file opens on the lobby" % label, _lobby(app))
+		_check(where + "and the seat's secret is one the website accepts", Session.valid_token(app.net.token))
+		_check(where + "and the saved table is kept only when it is a real code (%s)" % label, (app.net.room == "123456") == (label in ["a good one", "short token", "capital token"]) and (app.net.room == "" or Session.valid_room(app.net.room)))
+		_check(where + "and Resume shows only for a saved table", app.hits.has("resume") == (app.net.room != ""))
+		if stale:
+			_check(where + "and a good token is kept, a bad one replaced", (app.net.token == good) == (label == "a good one"))
+		_key(KEY_ESCAPE)
+		_check(where + "and Escape in the lobby changes nothing", _lobby(app))
+		await _close(app)
+	DirAccess.remove_absolute(_seat)
+
+func _boot_file(size: Vector2i) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	App.start_path = _boot
+	var junk := {
+		"binary": PackedByteArray([0, 255, 254, 1, 2, 3, 91, 93, 61]),
+		"text": "[[[ = = nothing".to_utf8_buffer(),
+		"empty": PackedByteArray(),
+	}
+	for label: String in junk:
+		_write(_boot, junk[label])
+		var app := await _open()
+		_check(where + "a %s start.cfg opens on the lobby" % label, _lobby(app))
+		app.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+		var saved := ConfigFile.new()
+		_check(where + "and losing focus rewrites it with the theme colour for the next boot", saved.load(_boot) == OK and saved.get_value("application", "boot_splash/bg_color") == app.colors.background and saved.get_value("rendering", "environment/defaults/default_clear_color") == app.colors.background)
+		await _close(app)
+	var odd := ConfigFile.new()
+	odd.set_value("display", "window/size/window_width_override.windows", -50)
+	odd.set_value("display", "window/size/initial_position", "nowhere")
+	odd.set_value("application", "boot_splash/bg_color", "red")
+	odd.save(_boot)
+	var app := await _open()
+	_check(where + "wrong types in start.cfg open on the lobby", _lobby(app))
+	await _close(app)
+	DirAccess.remove_absolute(_boot)
+	App.start_path = ""
+
+func _website(size: Vector2i, port: int) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	DirAccess.remove_absolute(_seat)
+	var app := await _open(port)
+	var net = app.net
+	# every kind of answer that is not a table: the lobby stays, with a message and a free button
+	var answers := {
+		"a server error": [500, "oops"],
+		"not JSON": [200, "<html>hello</html>"],
+		"an empty answer": [200, ""],
+		"a list": [200, "[1, 2, 3]"],
+		"a table with a missing field": [200, "{\"board\": [], \"game\": \"chess\", \"room\": \"123456\"}"],
+		"a table of the wrong size": [200, _table().replace("\"seat\":0", "\"seat\":7")],
+		"a table of an unknown game": [200, _table().replace("\"chess\"", "\"checkers\"")],
+		"a dropped connection": [0, ""],
+	}
+	for label: String in answers:
+		_answer = func(_r: Dictionary) -> Array: return answers[label]
+		_action(app, "chess")
+		await _until(func() -> bool: return net.pending == "")
+		_check(where + "%s leaves the lobby with a message and nothing pending" % label, _lobby(app) and net.pending == "" and net.notice != "" and not net.is_processing())
+		await _frames()
+		_check(where + "and the table buttons still work after %s" % label, app.hits.has("chess"))
+	_answer = func(_r: Dictionary) -> Array: return [200, "{\"error\":\"Table limit reached. Reuse an existing code.\"}"]
+	_action(app, "mancala")
+	await _until(func() -> bool: return net.pending == "")
+	_check(where + "a refusal is said in the lobby", _lobby(app) and net.notice == "Table limit reached. Reuse an existing code.")
+	_answer = func(_r: Dictionary) -> Array: return [200, _table("chess")]
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	_check(where + "a whole table opens", not net.view.is_empty() and not app.hits.has("chess") and app.hits.has("leave") and net.room == "123456")
+	for game in ["mancala", "backgammon"]:
+		net.leave()
+		_answer = func(_r: Dictionary) -> Array: return [200, _table(game)]
+		_action(app, game)
+		await _until(func() -> bool: return not net.view.is_empty())
+		await _frames()
+		_check(where + "a whole %s table opens with its way out" % game, net.view.get("game") == game and app.hits.has("leave"))
+	# Resume with a table the website no longer has
+	net.leave()
+	net.room = "654321"
+	_answer = func(_r: Dictionary) -> Array: return [200, "{\"error\":\"Room not found or expired.\"}"]
+	await _frames()
+	_check(where + "a saved table is offered to resume", app.hits.has("resume"))
+	_action(app, "resume")
+	await _until(func() -> bool: return net.pending == "")
+	await _frames()
+	_check(where + "resuming a table that has expired says so, stays in the lobby and forgets it", _lobby(app) and net.notice == "Room not found or expired." and net.room == "" and not app.hits.has("resume"))
+	# a table that ends or goes quiet while it is shown
+	_answer = func(_r: Dictionary) -> Array: return [200, _table()]
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	app.dialog = "resign"
+	_answer = func(_r: Dictionary) -> Array: return [200, "{\"error\":\"Room not found or expired.\"}"]
+	await _until(func() -> bool: return net.view.is_empty())
+	await _frames()
+	_check(where + "a table the website drops while it is open returns to the lobby with the reason", _lobby(app) and net.notice == "Room not found or expired." and not net.is_processing())
+	_check(where + "and the question about that table is gone with it", app.dialog == "")
+	_answer = func(_r: Dictionary) -> Array: return [200, _table()]
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	_answer = func(_r: Dictionary) -> Array: return [200, "{\"error\":\"Please retry.\"}"]
+	await _until(func() -> bool: return net.notice == "Please retry.")
+	_check(where + "a passing error keeps the table", not net.view.is_empty() and net.is_processing())
+	_answer = func(_r: Dictionary) -> Array: return [500, "down"]
+	await _until(func() -> bool: return net.notice.begins_with("Connection lost"))
+	_check(where + "a website that goes down keeps the table with a message and its way out", not net.view.is_empty() and net.notice.begins_with("Connection lost") and net.is_processing())
+	await _frames()
+	_check(where + "the way out is on screen while it is down", app.hits.has("leave"))
+	_click(app, app.hits["leave"].get_center())
+	await _frames()
+	_check(where + "Tables leaves the table while the website is down", _lobby(app) and not net.is_processing())
+	await _close(app)
+
+func _action(app: Control, id: String) -> void:
+	app._action(id)
+
+func _ways_out(size: Vector2i, port: int) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	DirAccess.remove_absolute(_seat)
+	var app := await _open(port)
+	var net = app.net
+	# a website that never answers: the button, the key and the request timeout all free the app
+	_answer = Callable()
+	_action(app, "chess")
+	await _frames()
+	_check(where + "a request in flight shows a Cancel button in the lobby", net.pending == "create" and app.hits.has("stop"))
+	_click(app, app.hits["chess"].get_center() if app.hits.has("chess") else Vector2(5, 5))
+	_check(where + "and other buttons wait", net.pending == "create")
+	_click(app, app.hits["stop"].get_center())
+	await _frames()
+	_check(where + "Cancel returns the lobby to normal", _lobby(app) and net.pending == "" and net.notice == "")
+	_action(app, "chess")
+	await _frames()
+	_key(KEY_ESCAPE)
+	await _frames()
+	_check(where + "Escape cancels a request in flight", _lobby(app) and net.pending == "")
+	_action(app, "join")
+	_check(where + "the code window opens", app.dialog == "join")
+	_key(KEY_ESCAPE)
+	_check(where + "Escape closes the code window", app.dialog == "" and _lobby(app))
+	_action(app, "join")
+	for digit in "123456":
+		_action(app, digit)
+	_action(app, "go")
+	await _frames()
+	_check(where + "joining shows the code window with a Cancel", net.pending == "join" and app.dialog == "join" and app.hits.has("cancel"))
+	_click(app, app.hits["cancel"].get_center())
+	await _frames()
+	_check(where + "Cancel in the code window frees it", net.pending == "" and app.dialog == "" and _lobby(app))
+	net._http.timeout = 1
+	_action(app, "chess")
+	await _until(func() -> bool: return net.pending == "")
+	_check(where + "a website that stays silent times out into a message", _lobby(app) and net.notice == "Could not connect. Try again.")
+	net._http.timeout = 8
+	# a table: dialogs close one step at a time, then the table
+	_answer = func(_r: Dictionary) -> Array: return [200, _table()]
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	_action(app, "resign")
+	await _frames()
+	_check(where + "the resign question is on screen over the table", app.dialog == "resign" and not net.view.is_empty())
+	_key(KEY_ESCAPE)
+	_check(where + "Escape answers the question and stays at the table", app.dialog == "" and not net.view.is_empty())
+	app.dialog = "promotee7e8"
+	_key(KEY_ESCAPE)
+	_check(where + "Escape closes the promotion window", app.dialog == "" and not net.view.is_empty())
+	app.picked = 12
+	_key(KEY_ESCAPE)
+	_check(where + "Escape drops a picked piece before anything else", app.picked == -1 and not net.view.is_empty())
+	_key(KEY_ESCAPE)
+	await _frames()
+	_check(where + "Escape then leaves the table for the lobby", _lobby(app) and not net.is_processing())
+	_click(app, Vector2(size.x / 2.0, size.y / 2.0))
+	_check(where + "the lobby stays where the table was", app.net.view.is_empty() or app.net.pending != "")
+	net.leave()
+	await _close(app)
+	DirAccess.remove_absolute(_seat)

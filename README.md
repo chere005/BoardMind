@@ -10,13 +10,15 @@ Chess, Backgammon and Mancala for one or two players for iOS, macOS, Windows and
 
 ## Map
 
-- Godot 4.6 loads main.tscn. ui/app.gd draws the table, menus and dialogs. ui/pieces.gd renders the original vector set. palette/palette.json defines the purple light and dark themes for the board, dialogs and launch screen.
-- ui/session.gd stores a seat secret in user://seat.cfg. Web uses the current directory. Native builds use the website. BOARDMIND_URL overrides it for loopback tests.
+- Godot 4.6 loads main.tscn. ui/app.gd draws the table, menus and dialogs. ui/pieces.gd renders the original vector set. palette/palette.json defines the purple light and dark themes for the board, dialogs and launch screen; its shared roles are GameMind's, so all four games match.
+- The app always opens on the lobby. A table is drawn only after the website has sent a whole view; an answer that is not one, a table the website no longer has and a failed request all end in the lobby with a message. Every screen has a way out: Tables, Cancel while a request is out, and Escape (closes a dialog, then leaves the table).
+- No launch flash: the app writes user://start.cfg (`project_settings_override`: theme background colour and the desktop window rect) on focus-out and close, so the next start opens in the theme colour at its last place and size. The colour stays #0f1115 dark and #f6f5f2 light in palette.json, project.godot, the web `head_include` and tools/ios.sh (which reads it from the palette). Tests set `App.start_path = ""`.
+- ui/session.gd stores a seat secret in user://seat.cfg, ignoring a damaged file or one with the wrong kinds of value. Web uses the current directory. Native builds use the website. BOARDMIND_URL overrides it for loopback tests.
 - server/api.php serializes table changes under a lock. Only the two seated tokens can read a table. The server stores hashes and the current game outside the web root.
 - ui/boards.gd draws both new tables. server/backgammon.php and server/mancala.php validate moves. tests/tables.php checks rules and piece counts.
 - server/computer.php picks legal moves on the server. Chess looks ahead one reply, Kalah searches five moves, and Backgammon weighs hits, safety and bearing off. tests/ai.php checks mate and complete games.
 - server/chess.php generates legal moves and notation. Draws can be claimed on the current position after three repetitions or 50 moves. Five repetitions and 75 moves are automatic.
-- tests/chess.php checks move counts and special cases. tests/test.gd plays two native clients through a local game and rematch. tools/test.sh runs both with isolated storage.
+- tests/chess.php checks move counts and special cases. tests/test.gd plays two native clients through a local game and rematch. tests/launch.gd needs no server: it opens the app on damaged seat and start files and against a loopback website that errs, drops, hangs or sends half a table, and checks it lands on the lobby with a way out of each screen. tools/test.sh runs all of them with isolated storage.
 - Run `godot --headless --path . -s tools/icons.gd` to generate the pale yellow BM platform icons from `icon.svg`. tools/notices.gd supplies Godot notices.
 - tools/dtp.sh runs preflight, exports into the mounted SPACE build area, signs and notarizes separate Mac downloads, publishes the website and release.json while retaining previous download links, installs the universal Mac app, tags and pushes. tools/ios.sh builds the signed iOS app and uses BOARDMIND_PHONE for an explicit installation target.
 
