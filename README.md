@@ -27,7 +27,7 @@ Vs AI offers Easy, Medium and Hard as three buttons in the lobby, the chosen one
 
 ## Install and updates
 
-**Windows.** Run `BoardMind-<version>-windows-x64-setup.exe` from seancheren.com/installers/ (`/boardmind/downloads/`). It installs for the current user only (no admin) to `%LOCALAPPDATA%\Programs\BoardMind`, adds a Start menu shortcut and an entry in Settings > Apps, and upgrades in place over an older bare `BoardMind.exe` in that folder. Uninstalling removes the program and the shortcut, never settings or the seat file (they live in the user data folder). `/S` installs silently, `/D=<folder>` picks the folder, `/UPDATE` starts the app again afterwards. A running copy is asked to close first. The setup is not code-signed, so SmartScreen may ask once. The bare-exe zip stays for compatibility.
+**Windows.** Run `BoardMind-<version>-windows-x64-setup.exe` from seancheren.com/installers/ (`/boardmind/downloads/`). It installs for the current user only (no admin) to `%LOCALAPPDATA%\Programs\BoardMind`, adds a Start menu shortcut (in the shared `GameMind` folder, `Start > GameMind > BoardMind`) and an entry in Settings > Apps, and upgrades in place over an older bare `BoardMind.exe` in that folder. Uninstalling removes the program and the shortcut (and the `GameMind` Start folder once it is empty), never settings or the seat file (they live in the user data folder). `/S` installs silently, `/D=<folder>` picks the folder, `/UPDATE` starts the app again afterwards. A running copy is asked to close first. The setup is not code-signed, so SmartScreen may ask once. The bare-exe zip stays for compatibility.
 
 **Mac.** The zip holds the notarized app; drag it to `/Applications`.
 

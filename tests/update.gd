@@ -19,6 +19,7 @@ var _dir := OS.get_cache_dir().path_join("boardmind-update-test")
 
 func _initialize() -> void:
 	_pure()
+	_installer()
 	await _loopback()
 	await _linux_apply()
 	Updater.wipe(_dir)
@@ -32,6 +33,20 @@ func _process(_delta: float) -> bool:
 		print("FAIL  timeout")
 		quit(2)
 	return false
+
+func _installer() -> void:
+	var nsi := FileAccess.get_file_as_string("res://tools/windows/installer.nsi")
+	var at_inst := nsi.find('Section "Install"')
+	var at_un := nsi.find('Section "Uninstall"')
+	_check("installer: has an Install and an Uninstall section", at_inst >= 0 and at_un > at_inst)
+	var inst := nsi.substr(at_inst, at_un - at_inst)
+	var un := nsi.substr(at_un)
+	_check("installer: one MENU_FOLDER define names GameMind", nsi.count('!define MENU_FOLDER') == 1 and nsi.contains('!define MENU_FOLDER "GameMind"'))
+	_check("installer: install and uninstall both use the per-user Start menu", inst.contains("SetShellVarContext current") and un.contains("SetShellVarContext current") and not nsi.contains("SetShellVarContext all"))
+	_check("installer: the shortcut is made in the GameMind folder", inst.contains('CreateDirectory "$SMPROGRAMS\\${MENU_FOLDER}"') and inst.contains('CreateShortcut "$SMPROGRAMS\\${MENU_FOLDER}\\${APP_NAME}.lnk"') and inst.count("CreateShortcut") == 1)
+	_check("installer: install (manual or the updater's /S) removes the old root shortcut", inst.contains('Delete "$SMPROGRAMS\\${APP_NAME}.lnk"'))
+	_check("installer: uninstall removes only this app's shortcut", un.contains('Delete "$SMPROGRAMS\\${MENU_FOLDER}\\${APP_NAME}.lnk"') and not un.contains("*.lnk") and not un.contains('Delete "$SMPROGRAMS\\${MENU_FOLDER}\\*'))
+	_check("installer: uninstall removes the GameMind folder only when empty", un.contains('RMDir "$SMPROGRAMS\\${MENU_FOLDER}"') and not nsi.contains("RMDir /r"))
 
 func _check(label: String, ok: bool) -> void:
 	print(("ok    " if ok else "FAIL  ") + label)
@@ -332,6 +347,9 @@ func _loopback() -> void:
 ## The Linux swap, run for real with /bin/sh on a scratch folder: a verified archive replaces the binary and its files,
 ## leaves other files alone and starts the new binary.
 func _linux_apply() -> void:
+	if OS.get_name() == "Windows":
+		print("skip  linux apply: the swap script needs /bin/sh, which Windows does not have; it runs on Mac and Linux")
+		return
 	var root_dir := _dir.path_join("linux")
 	var install_dir := root_dir.path_join("games/BoardMind")
 	var src := root_dir.path_join("src/BoardMind")

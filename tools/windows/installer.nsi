@@ -4,7 +4,7 @@
 ; Optional: /DAPP_PUBLISHER="Sean Cheren" (default), /DICON_FILE=path.ico
 ; SRC_DIR holds <APP_NAME>.exe and COPYRIGHT.txt (the exe is the Godot export, icon inside).
 ;
-; Install:   %LOCALAPPDATA%\Programs\<APP_NAME>, a Start menu shortcut, an HKCU Uninstall entry.
+; Install:   %LOCALAPPDATA%\Programs\<APP_NAME>, a Start menu shortcut in the GameMind folder, an HKCU Uninstall entry.
 ;            Upgrades in place over an older setup or a bare exe copied to the same folder.
 ; Uninstall: removes only the files this setup put there (and the folder if then empty) and the shortcut.
 ;            Never touches user data (%APPDATA%\Godot\app_userdata\... or the app's custom user dir).
@@ -25,6 +25,7 @@ RequestExecutionLevel user
 !ifndef SRC_DIR
   !error "pass /DSRC_DIR=folder holding the exe"
 !endif
+!define MENU_FOLDER "GameMind"  ; Start menu folder shared by the games (GameMind, BoardMind, QuipMind, JestMind)
 !ifndef OUT_FILE
   !define OUT_FILE "${APP_NAME}-${APP_VERSION}-windows-x64-setup.exe"
 !endif
@@ -85,7 +86,9 @@ Section "Install"
   File "${SRC_DIR}\${APP_EXE}"
   File /nonfatal "${SRC_DIR}\COPYRIGHT.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  CreateDirectory "$SMPROGRAMS\${MENU_FOLDER}"
+  Delete "$SMPROGRAMS\${APP_NAME}.lnk"  ; the old root shortcut of an older setup
+  CreateShortcut "$SMPROGRAMS\${MENU_FOLDER}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
 
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
@@ -113,7 +116,9 @@ Section "Uninstall"
   Call un.CloseApp
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\COPYRIGHT.txt"
-  Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${MENU_FOLDER}\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}.lnk"  ; old root shortcut, if still there
+  RMDir "$SMPROGRAMS\${MENU_FOLDER}"  ; only when empty: the other games share it
   DeleteRegKey HKCU "${UNINST_KEY}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"  ; only when empty: anything else in the folder is not ours
