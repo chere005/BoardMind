@@ -1,5 +1,6 @@
 #!/bin/bash
-# Build, verify and publish BoardMind: web, Mac (arm64, Intel), Windows (zip + setup.exe), a signed SHA256SUMS.txt, iPhone.
+# Build, verify and publish BoardMind: web, Mac (arm64, Intel), Windows (zip + setup.exe), Linux (x86_64, arm64 tar.gz),
+# a signed SHA256SUMS.txt, iPhone.
 # Needs makensis (brew install makensis) for the Windows setup and the update signing key
 # (default ~/.mindgames/update-key.pem or $MIND_UPDATE_KEY; README: Install and updates).
 set -euo pipefail
@@ -56,12 +57,22 @@ mkdir -p "$dest"
 if [ ! -e build ] && [ ! -L build ]; then ln -s "$dest" build; fi
 [ "$(readlink build)" = "$dest" ] || { echo "Unexpected build path"; exit 1; }
 trap 'unlink build' EXIT
-mkdir -p build/web/downloads build/mac build/windows
+mkdir -p build/web/downloads build/mac build/windows build/linux-x86_64 build/linux-arm64
 touch build/.gdignore
 "$godot" --headless --path . --export-release Web build/web/index.html > build/export-web.log 2>&1
 "$godot" --headless --path . --export-release macOS "$app" > build/export-mac.log 2>&1
 "$godot" --headless --path . --export-release Windows build/windows/BoardMind.exe > build/export-windows.log 2>&1
+for arch in x86_64 arm64; do
+  "$godot" --headless --path . --export-release "Linux $arch" "build/linux-$arch/BoardMind" > "build/export-linux-$arch.log" 2>&1
+done
 test -s build/web/index.wasm && test -s build/web/index.pck && test -x "$app/Contents/MacOS/BoardMind" && test -s build/windows/BoardMind.exe
+# Linux: the right ELF arch, and the game embedded (the pck ends the file with GDPC and lists the project's files).
+file -b build/linux-x86_64/BoardMind | grep -q '^ELF 64-bit LSB .*x86-64'
+file -b build/linux-arm64/BoardMind | grep -q '^ELF 64-bit LSB .*ARM aarch64'
+for arch in x86_64 arm64; do
+  [ "$(tail -c 4 "build/linux-$arch/BoardMind")" = GDPC ] && LC_ALL=C grep -aq 'palette/palette.json' "build/linux-$arch/BoardMind" \
+    && LC_ALL=C grep -aq 'data/update-key.pub.pem' "build/linux-$arch/BoardMind" || { echo "linux-$arch has no game pck" >&2; exit 1; }
+done
 # Licence requires notices in every build.
 "$godot" --headless --path . -s tools/notices.gd > build/web/COPYRIGHT.txt
 cp build/web/COPYRIGHT.txt "$app/Contents/Resources/"
@@ -96,8 +107,15 @@ cp build/web/COPYRIGHT.txt build/windows/
 LC_ALL=en_US.UTF-8 makensis -V2 -DAPP_NAME=BoardMind -DAPP_VERSION="$version" -DSRC_DIR="$PWD/build/windows" \
   -DOUT_FILE="$PWD/$dl/BoardMind-$version-windows-x64-setup.exe" tools/windows/installer.nsi
 test -s "$dl/BoardMind-$version-windows-x64-setup.exe"
+# Linux: a BoardMind/ folder with the binary, .desktop, PNG icon, README and notices (the updater unpacks this layout).
+for arch in x86_64 arm64; do
+  python3 -I tools/linux-package.py BoardMind "$version" "$arch" "build/linux-$arch/BoardMind" export/icons/linux-256.png \
+    build/web/COPYRIGHT.txt "$dl" > /dev/null
+  [ "$(tar -tzf "$dl/BoardMind-$version-linux-$arch.tar.gz" | sort | tr '\n' ' ')" = "BoardMind/ BoardMind/BoardMind BoardMind/BoardMind.desktop BoardMind/BoardMind.png BoardMind/COPYRIGHT.txt BoardMind/README.txt " ] \
+    || { echo "linux-$arch archive layout is wrong" >&2; exit 1; }
+done
 # The apps verify this signature with the key built into them before they trust any download.
-(cd "$dl" && shasum -a 256 *.zip *-setup.exe > SHA256SUMS.txt \
+(cd "$dl" && shasum -a 256 *.zip *-setup.exe *.tar.gz > SHA256SUMS.txt \
   && openssl dgst -sha256 -sign "$updatekey" -out SHA256SUMS.txt.sig SHA256SUMS.txt)
 openssl dgst -sha256 -verify "$updatepub" -signature "$dl/SHA256SUMS.txt.sig" "$dl/SHA256SUMS.txt" > /dev/null
 # release.json mimics a GitHub release (what the installers page reads).
@@ -137,7 +155,7 @@ chmod 755 "$stage"
 test ! -e "$previous"
 if [ -e "$live" ]; then
   test -d "$live" && test ! -L "$live"
-  for archive in "$live"/downloads/*.zip "$live"/downloads/*-setup.exe; do
+  for archive in "$live"/downloads/*.zip "$live"/downloads/*-setup.exe "$live"/downloads/*.tar.gz; do
     test -f "$archive" || continue
     test ! -e "$stage/downloads/${archive##*/}"
     cp -p "$archive" "$stage/downloads/"

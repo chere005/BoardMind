@@ -29,7 +29,7 @@ static func feed_url() -> String:
 
 ## Only the desktop apps update themselves; the web build is the site and iOS goes through the lane.
 static func supported(os_name: String) -> bool:
-	return os_name == "Windows" or os_name == "macOS"
+	return os_name in ["Windows", "macOS", "Linux"]
 
 static func valid_version(v: String) -> bool:
 	var re := RegEx.create_from_string("^\\d+(\\.\\d+){1,3}$")
@@ -66,7 +66,8 @@ static func parse_feed(text: String) -> Dictionary:
 			assets[a["name"]] = a["browser_download_url"]
 	return {"version": version, "assets": assets}
 
-## The download for this system, named by the lane: <App>-<ver>-windows-x64-setup.exe or <App>-<ver>-macOS-<arch>.zip.
+## The download for this system, named by the lane: <App>-<ver>-windows-x64-setup.exe, <App>-<ver>-macOS-<arch>.zip
+## or <App>-<ver>-linux-<arch>.tar.gz.
 ## "" when this system has none (never guessed from the feed's listing).
 static func asset_name(os_name: String, arch: String, version: String) -> String:
 	match os_name:
@@ -74,6 +75,8 @@ static func asset_name(os_name: String, arch: String, version: String) -> String
 			return "%s-%s-windows-x64-setup.exe" % [app_name(), version] if arch == "x86_64" else ""
 		"macOS":
 			return "%s-%s-macOS-%s.zip" % [app_name(), version, arch] if arch in ["arm64", "x86_64"] else ""
+		"Linux":
+			return "%s-%s-linux-%s.tar.gz" % [app_name(), version, arch] if arch in ["arm64", "x86_64"] else ""
 	return ""
 
 ## What to offer: {"version", "asset", "url", "sums_url", "sig_url"} or {} (not newer, no asset, no key, unsupported).
@@ -133,3 +136,19 @@ static func setup_args(exe_path: String) -> PackedStringArray:
 ## The file's SHA-256 is the listed one for `name` (a file the sums do not list never matches).
 static func file_matches(path: String, name: String, sums: Dictionary) -> bool:
 	return sums.has(name) and FileAccess.file_exists(path) and FileAccess.get_sha256(path) == sums[name]
+
+## Linux: what replaces what. `fresh` is the unpacked <App> folder of the archive and `names` its files; the running
+## binary must be <App> in its own folder (the archive's layout). {"moves": [[new, old], ...]} with the binary first,
+## or {"error": message}. Only plain file names from the archive are touched; other files in the folder stay.
+static func linux_plan(exe_path: String, fresh: String, names: PackedStringArray) -> Dictionary:
+	var app := app_name()
+	if exe_path.get_file() != app:
+		return {"error": "Not running from a %s folder. Nothing was installed." % app}
+	if not app in names:
+		return {"error": "The update has no %s." % app}
+	var dir := exe_path.get_base_dir()
+	var moves := [[fresh.path_join(app), exe_path]]
+	for n in names:
+		if n != app and n != "" and not n.begins_with(".") and not n.contains("/") and not n.contains("\\"):
+			moves.append([fresh.path_join(n), dir.path_join(n)])
+	return {"moves": moves}

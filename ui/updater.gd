@@ -1,4 +1,4 @@
-## Self-update for the desktop apps (Windows, macOS). Same file in every Mind app; UpdateCheck holds the logic.
+## Self-update for the desktop apps (Windows, macOS, Linux). Same file in every Mind app; UpdateCheck holds the logic.
 ## Checks <site>/<slug>/release.json at launch and every 6 h; a newer version shows a small bar at the bottom
 ## (Install / Later). Install downloads SHA256SUMS.txt and its signature, checks the signature with the key built
 ## into the app, downloads the platform asset and checks its SHA-256; any failure shows a message and runs nothing.
@@ -6,7 +6,9 @@
 ## minutes after a release); redirects are refused, so every request stays on the https URL it starts with.
 ## Windows: runs the setup with /S /UPDATE and quits (a copy the setup did not install gets the setup's pages
 ## instead, so it never silently installs a second copy). macOS: unzips, checks codesign and the Team ID, then a detached
-## script swaps the .app after this process exits and reopens it. Never on web or iOS. Never blocks play.
+## script swaps the .app after this process exits and reopens it. Linux: unpacks the tar.gz for this architecture, then a
+## detached script replaces the binary and the archive's other files beside it after this process exits and starts it
+## again (nothing is replaced unless every new file was staged). Never on web or iOS. Never blocks play.
 extends Control
 
 signal checked(offer: Dictionary)  ## after every check; {} = nothing to offer
@@ -124,7 +126,11 @@ func _apply(path: String) -> void:
 	if table_open:  # a table opened while the download ran
 		_fail("Leave your table, then press Install again.")
 		return
-	var err := _apply_windows(path) if os_name == "Windows" else _apply_mac(path)
+	var err := ""
+	match os_name:
+		"Windows": err = _apply_windows(path)
+		"Linux": err = _apply_linux(path)
+		_: err = _apply_mac(path)
 	if err != "":
 		_fail(err)
 		return
@@ -183,6 +189,52 @@ else
 fi
 rm -rf "$work"
 open "$old"
+"""
+
+## `exe` and `pid` are the running app's (tests pass a scratch folder and a finished process).
+func _apply_linux(archive: String, exe := OS.get_executable_path(), pid := OS.get_process_id()) -> String:
+	var dir := exe.get_base_dir()
+	var probe := dir.path_join(".update-probe-%d" % OS.get_process_id())
+	if DirAccess.make_dir_absolute(probe) != OK:
+		return "No permission to replace the app in %s." % dir
+	DirAccess.remove_absolute(probe)
+	var unpacked := cache_dir.path_join("unpacked")
+	DirAccess.make_dir_recursive_absolute(unpacked)
+	var out := []
+	if OS.execute("tar", ["-xzf", archive, "-C", unpacked], out, true) != 0:
+		return "Could not unpack the update."
+	var fresh := unpacked.path_join(UpdateCheck.app_name())
+	var names := DirAccess.get_files_at(fresh) if DirAccess.dir_exists_absolute(fresh) else PackedStringArray()
+	var plan := UpdateCheck.linux_plan(exe, fresh, names)
+	if plan.has("error"):
+		return plan["error"]
+	var script := cache_dir.path_join("apply.sh")
+	var f := FileAccess.open(script, FileAccess.WRITE)
+	if f == null:
+		return "Could not prepare the update."
+	f.store_string(LINUX_SCRIPT)
+	f.close()
+	var args := PackedStringArray([script, str(pid), cache_dir, exe])
+	for m: Array in plan["moves"]:
+		args.append_array(PackedStringArray([m[0], m[1]]))
+	if OS.create_process("/bin/sh", args) <= 0:
+		return "Could not start the update."
+	return ""
+
+## Args: pid, work folder, binary, then new/old path pairs. Waits for the app to exit, copies every new file beside its
+## target (<old>.update-new), and only when all copied renames each over its target; then starts the binary again.
+const LINUX_SCRIPT := """#!/bin/sh
+pid=$1; work=$2; exe=$3; shift 3
+n=0
+while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.3; n=$((n+1)); done
+stage() { while [ $# -ge 2 ]; do cp "$1" "$2.update-new" || return 1; shift 2; done; }
+swap() { while [ $# -ge 2 ]; do mv -f "$2.update-new" "$2" || return 1; shift 2; done; }
+clean() { while [ $# -ge 2 ]; do rm -f "$2.update-new"; shift 2; done; }
+if stage "$@"; then swap "$@"; fi
+clean "$@"
+chmod +x "$exe"
+rm -rf "$work"
+cd "$(dirname "$exe")" && nohup "$exe" >/dev/null 2>&1 &
 """
 
 static func _team(app: String) -> String:

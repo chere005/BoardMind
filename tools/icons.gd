@@ -9,6 +9,7 @@ func _initialize() -> void:
 	var open_end := svg.find(">", svg.find("<svg")) + 1
 	var magnets := svg.substr(tray_end, svg.find("</svg>") - tray_end)
 	_write(svg, "desktop", 1024)
+	_write(svg, "linux-256", 256)  # the Linux archive's icon, beside its .desktop file
 	_write(square, "ios", 1024)
 	_write(square.substr(0, square_end) + "</svg>", "android-background", 432)
 	# Scale around (48, 48) in the 96-unit mark's viewBox.

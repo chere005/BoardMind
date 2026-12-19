@@ -14,6 +14,23 @@ check "key and version settings are separate lines" "grep -qE '^updatekey=' $lan
 for f in downloads/release.json downloads/SHA256SUMS.txt downloads/SHA256SUMS.txt.sig; do
   check "the publish check compares $f, cache-busted" "grep -E '^for f in .*$f' $lane | grep -q . && grep -q 'fresh \"\$url/\$f\"' $lane"
 done
+# Linux: both presets exported, checked and packed, the archives signed with the rest and kept across releases.
+for arch in x86_64 arm64; do
+  check "the Linux $arch preset exists, pck embedded" "grep -A24 '^name=\"Linux $arch\"' export_presets.cfg | grep -q 'binary_format/architecture=\"$arch\"' && grep -A24 '^name=\"Linux $arch\"' export_presets.cfg | grep -q 'binary_format/embed_pck=true'"
+done
+check "dtp.sh exports both Linux builds" "grep -q 'for arch in x86_64 arm64; do' $lane && grep -q -- '--export-release \"Linux \$arch\"' $lane"
+check "dtp.sh checks each Linux ELF arch" "grep -q \"grep -q '^ELF 64-bit LSB .\\*x86-64'\" $lane && grep -q \"grep -q '^ELF 64-bit LSB .\\*ARM aarch64'\" $lane"
+check "dtp.sh checks the embedded pck" "grep -q 'tail -c 4' $lane && grep -q GDPC $lane"
+check "dtp.sh packs and checks each Linux archive" "grep -q 'tools/linux-package.py BoardMind' $lane && grep -q 'archive layout is wrong' $lane"
+check "SHA256SUMS.txt (so the signature) covers the Linux archives" "grep -q 'shasum -a 256 \*.zip \*-setup.exe \*.tar.gz > SHA256SUMS.txt' $lane"
+check "publishing keeps earlier Linux archives" "grep -q '\"\$live\"/downloads/\*.tar.gz; do' $lane"
+check "the Linux icon is 256 px" "file export/icons/linux-256.png | grep -q '256 x 256'"
+pk=$(mktemp -d)
+printf '\177ELF fake' > "$pk/bin" && printf 'notices' > "$pk/COPYRIGHT.txt"
+check "linux-package.py makes the updater's layout" "python3 -I tools/linux-package.py BoardMind 9.9.0 arm64 $pk/bin export/icons/linux-256.png $pk/COPYRIGHT.txt $pk >/dev/null && [ \"\$(tar -tzf $pk/BoardMind-9.9.0-linux-arm64.tar.gz | sort | tr '\\n' ' ')\" = 'BoardMind/ BoardMind/BoardMind BoardMind/BoardMind.desktop BoardMind/BoardMind.png BoardMind/COPYRIGHT.txt BoardMind/README.txt ' ]"
+check "the Linux binary is executable, owned by root, no macOS metadata" "tar -tvzf $pk/BoardMind-9.9.0-linux-arm64.tar.gz | grep -E ' BoardMind/BoardMind\$' | grep -q '^-rwxr-xr-x  *0 root  *root' && ! tar -tzf $pk/BoardMind-9.9.0-linux-arm64.tar.gz | grep -q '\\._'"
+check "linux-package.py refuses a non-ELF binary" "! python3 -I tools/linux-package.py BoardMind 9.9.0 x86_64 $pk/COPYRIGHT.txt export/icons/linux-256.png $pk/COPYRIGHT.txt $pk 2>/dev/null"
+rm -rf "$pk"
 check "data/update-key.pub.pem is an RSA public key" "openssl pkey -pubin -in data/update-key.pub.pem -noout 2>/dev/null"
 # The iPhone lane: Xcode's iOS SDK is all it needs; SPACE and DeviceSupport are not.
 ios=tools/ios.sh

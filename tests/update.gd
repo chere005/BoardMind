@@ -20,6 +20,7 @@ var _dir := OS.get_cache_dir().path_join("boardmind-update-test")
 func _initialize() -> void:
 	_pure()
 	await _loopback()
+	await _linux_apply()
 	Updater.wipe(_dir)
 	UpdateCheck.key_override = ""
 	print("%d failed" % _failed)
@@ -57,9 +58,9 @@ func _pure() -> void:
 	_check("compare: junk never counts as newer", not UpdateCheck.newer("abc", "0.6.0") and not UpdateCheck.newer("0.7.0", "") and not UpdateCheck.newer("0.7.0-beta", "0.6.0"))
 	_check("newer only when greater", UpdateCheck.newer("0.7.0", "0.6.0") and not UpdateCheck.newer("0.6.0", "0.6.0") and not UpdateCheck.newer("0.5.0", "0.6.0"))
 	_check("the feed url comes from the app name", UpdateCheck.feed_url() == "https://seancheren.com/boardmind/downloads/release.json")
-	var names := ["BoardMind-0.7.0-macOS-arm64.zip", "BoardMind-0.7.0-macOS-x86_64.zip", "BoardMind-0.7.0-windows-x64.zip", "BoardMind-0.7.0-windows-x64-setup.exe", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"]
+	var names := ["BoardMind-0.7.0-macOS-arm64.zip", "BoardMind-0.7.0-macOS-x86_64.zip", "BoardMind-0.7.0-windows-x64.zip", "BoardMind-0.7.0-windows-x64-setup.exe", "BoardMind-0.7.0-linux-x86_64.tar.gz", "BoardMind-0.7.0-linux-arm64.tar.gz", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"]
 	var feed := UpdateCheck.parse_feed(_feed("0.7.0", names))
-	_check("feed: version and assets", feed["version"] == "0.7.0" and feed["assets"].size() == 6)
+	_check("feed: version and assets", feed["version"] == "0.7.0" and feed["assets"].size() == 8)
 	_check("feed: a v prefix is accepted", UpdateCheck.parse_feed(_feed("v0.7.0", names))["version"] == "0.7.0")
 	_check("feed: garbage is refused", UpdateCheck.parse_feed("").is_empty() and UpdateCheck.parse_feed("[1]").is_empty() and UpdateCheck.parse_feed("{\"tag_name\":\"x\",\"assets\":[]}").is_empty() and UpdateCheck.parse_feed("{\"tag_name\":\"0.7.0\"}").is_empty())
 	var good := "a".repeat(64)
@@ -68,13 +69,16 @@ func _pure() -> void:
 	_check("sums: bad lines skipped, hex lower-cased", not sums.has("short") and sums["upper.zip"] == "abcdef0123456789".repeat(4))
 	_check("asset: Windows is the setup", UpdateCheck.asset_name("Windows", "x86_64", "0.7.0") == "BoardMind-0.7.0-windows-x64-setup.exe")
 	_check("asset: macOS matches the architecture", UpdateCheck.asset_name("macOS", "arm64", "0.7.0") == "BoardMind-0.7.0-macOS-arm64.zip" and UpdateCheck.asset_name("macOS", "x86_64", "0.7.0") == "BoardMind-0.7.0-macOS-x86_64.zip")
-	_check("asset: unknown architectures have none", UpdateCheck.asset_name("macOS", "ppc", "0.7.0") == "" and UpdateCheck.asset_name("Windows", "arm64", "0.7.0") == "")
+	_check("asset: Linux matches the architecture", UpdateCheck.asset_name("Linux", "x86_64", "0.7.0") == "BoardMind-0.7.0-linux-x86_64.tar.gz" and UpdateCheck.asset_name("Linux", "arm64", "0.7.0") == "BoardMind-0.7.0-linux-arm64.tar.gz")
+	_check("asset: unknown architectures have none", UpdateCheck.asset_name("macOS", "ppc", "0.7.0") == "" and UpdateCheck.asset_name("Windows", "arm64", "0.7.0") == "" and UpdateCheck.asset_name("Linux", "x86_32", "0.7.0") == "" and UpdateCheck.asset_name("Linux", "arm32", "0.7.0") == "")
 	var pair := _keypair()
 	UpdateCheck.key_override = pair[1]
 	var o := UpdateCheck.offer(feed, "0.6.0", "Windows", "x86_64")
 	_check("offer: Windows gets the setup, the sums and the signature", o.get("asset") == "BoardMind-0.7.0-windows-x64-setup.exe" and o["url"].ends_with("/BoardMind-0.7.0-windows-x64-setup.exe") and o["sums_url"].ends_with("/SHA256SUMS.txt") and o["sig_url"].ends_with("/SHA256SUMS.txt.sig"))
 	_check("offer: Apple silicon and Intel Macs get their own zip", UpdateCheck.offer(feed, "0.6.0", "macOS", "arm64").get("asset") == "BoardMind-0.7.0-macOS-arm64.zip" and UpdateCheck.offer(feed, "0.6.0", "macOS", "x86_64").get("asset") == "BoardMind-0.7.0-macOS-x86_64.zip")
-	_check("offer: never on web, iOS, Android or Linux", ["Web", "iOS", "Android", "Linux"].all(func(os: String) -> bool: return UpdateCheck.offer(feed, "0.6.0", os, "x86_64").is_empty()))
+	_check("offer: x86_64 and arm64 Linux get their own archive", UpdateCheck.offer(feed, "0.6.0", "Linux", "x86_64").get("asset") == "BoardMind-0.7.0-linux-x86_64.tar.gz" and UpdateCheck.offer(feed, "0.6.0", "Linux", "arm64").get("url", "").ends_with("/BoardMind-0.7.0-linux-arm64.tar.gz"))
+	_check("offer: a Linux system without its archive gets nothing", UpdateCheck.offer(UpdateCheck.parse_feed(_feed("0.7.0", names.filter(func(n: String) -> bool: return not n.contains("linux-arm64")))), "0.6.0", "Linux", "arm64").is_empty())
+	_check("offer: never on web, iOS or Android", ["Web", "iOS", "Android"].all(func(os: String) -> bool: return UpdateCheck.offer(feed, "0.6.0", os, "x86_64").is_empty()))
 	_check("offer: nothing when not newer", UpdateCheck.offer(feed, "0.7.0", "Windows", "x86_64").is_empty() and UpdateCheck.offer(feed, "0.8.0", "Windows", "x86_64").is_empty())
 	var no_sig := UpdateCheck.parse_feed(_feed("0.7.0", names.slice(0, 5)))
 	_check("offer: nothing without the signature file", UpdateCheck.offer(no_sig, "0.6.0", "Windows", "x86_64").is_empty())
@@ -115,6 +119,11 @@ func _pure() -> void:
 	FileAccess.open(installed.path_join("uninstall.exe"), FileAccess.WRITE).close()
 	_check("setup: an installed copy updates silently and starts again", UpdateCheck.setup_args(installed.path_join("BoardMind.exe")) == PackedStringArray(["/S", "/UPDATE"]))
 	_check("setup: a bare copy gets the setup's pages (no silent second copy)", UpdateCheck.setup_args(bare.path_join("BoardMind.exe")).is_empty())
+	# Linux replace plan
+	var plan := UpdateCheck.linux_plan("/opt/games/BoardMind/BoardMind", "/c/u/BoardMind", PackedStringArray(["README.txt", "BoardMind", "BoardMind.desktop", "BoardMind.png", ".hidden"]))
+	_check("linux plan: the binary first, then each archive file beside it", plan.get("moves") == [["/c/u/BoardMind/BoardMind", "/opt/games/BoardMind/BoardMind"], ["/c/u/BoardMind/README.txt", "/opt/games/BoardMind/README.txt"], ["/c/u/BoardMind/BoardMind.desktop", "/opt/games/BoardMind/BoardMind.desktop"], ["/c/u/BoardMind/BoardMind.png", "/opt/games/BoardMind/BoardMind.png"]])
+	_check("linux plan: an archive without the binary installs nothing", UpdateCheck.linux_plan("/opt/BoardMind/BoardMind", "/c/u/BoardMind", PackedStringArray(["README.txt"])).has("error"))
+	_check("linux plan: a binary not named BoardMind (an editor, a renamed copy) installs nothing", UpdateCheck.linux_plan("/usr/bin/godot", "/c/u/BoardMind", PackedStringArray(["BoardMind"])).has("error"))
 	# the key in the build
 	var shipped := FileAccess.get_file_as_string(UpdateCheck.KEY_PATH) if FileAccess.file_exists(UpdateCheck.KEY_PATH) else ""
 	var public := CryptoKey.new()
@@ -319,6 +328,55 @@ func _loopback() -> void:
 	up.queue_free()
 	_server.stop()
 	OS.set_environment(Updater.ENV_FEED, "")
+
+## The Linux swap, run for real with /bin/sh on a scratch folder: a verified archive replaces the binary and its files,
+## leaves other files alone and starts the new binary.
+func _linux_apply() -> void:
+	var root_dir := _dir.path_join("linux")
+	var install_dir := root_dir.path_join("games/BoardMind")
+	var src := root_dir.path_join("src/BoardMind")
+	DirAccess.make_dir_recursive_absolute(install_dir)
+	DirAccess.make_dir_recursive_absolute(src)
+	var marker := root_dir.path_join("started")
+	_write(install_dir.path_join("BoardMind"), "#!/bin/sh\necho old > '%s'\n" % marker)
+	_write(install_dir.path_join("README.txt"), "old readme")
+	_write(install_dir.path_join("notes.txt"), "the player's own file")
+	_write(src.path_join("BoardMind"), "#!/bin/sh\necho new > '%s'\n" % marker)
+	_write(src.path_join("README.txt"), "new readme")
+	_write(src.path_join("BoardMind.desktop"), "[Desktop Entry]\n")
+	OS.execute("/bin/chmod", ["755", install_dir.path_join("BoardMind"), src.path_join("BoardMind")])
+	var archive := root_dir.path_join("BoardMind-0.7.0-linux-x86_64.tar.gz")
+	_check("linux apply: test archive made", OS.execute("tar", ["-czf", archive, "-C", src.get_base_dir(), "BoardMind"]) == 0)
+	var out := []
+	OS.execute("/bin/sh", ["-c", "echo $$"], out)  # a finished process: the script does not wait
+	var up: Node = Updater.new()
+	up.os_name = "Linux"
+	up.automatic = false
+	up.cache_dir = root_dir.path_join("work")
+	DirAccess.make_dir_recursive_absolute(up.cache_dir)
+	root.add_child(up)
+	var err: String = up._apply_linux(archive, install_dir.path_join("BoardMind"), int(str(out[0]).strip_edges()))
+	_check("linux apply: starts the swap", err == "")
+	var t := Time.get_ticks_msec()
+	while not FileAccess.file_exists(marker) and Time.get_ticks_msec() - t < 10000:
+		await process_frame
+	await create_timer(0.3).timeout
+	_check("linux apply: the new binary is started", FileAccess.get_file_as_string(marker).strip_edges() == "new")
+	_check("linux apply: the archive's files replace the old ones", FileAccess.get_file_as_string(install_dir.path_join("README.txt")) == "new readme" and FileAccess.file_exists(install_dir.path_join("BoardMind.desktop")))
+	_check("linux apply: other files stay, nothing staged is left", FileAccess.get_file_as_string(install_dir.path_join("notes.txt")) == "the player's own file" and not Array(DirAccess.get_files_at(install_dir)).any(func(n: String) -> bool: return n.ends_with(".update-new")))
+	_check("linux apply: the download folder is removed", not DirAccess.dir_exists_absolute(up.cache_dir))
+	var bad := root_dir.path_join("bad.tar.gz")
+	OS.execute("tar", ["-czf", bad, "-C", install_dir, "README.txt"])
+	up.cache_dir = root_dir.path_join("work2")
+	DirAccess.make_dir_recursive_absolute(up.cache_dir)
+	err = up._apply_linux(bad, install_dir.path_join("BoardMind"), 1)
+	_check("linux apply: an archive without the app folder installs nothing", err != "" and FileAccess.get_file_as_string(install_dir.path_join("README.txt")) == "new readme")
+	up.queue_free()
+
+func _write(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
 
 func _hex(b: PackedByteArray) -> String:
 	return UpdateCheck.sha256(b).hex_encode()
