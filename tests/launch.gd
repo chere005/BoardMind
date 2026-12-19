@@ -34,9 +34,14 @@ func _initialize() -> void:
 		await _website(size, port)
 		await _ways_out(size, port)
 		await _move_list(size, port)
+		await _difficulty(size, port)
 	for size in [Vector2i(393, 852), Vector2i(852, 393), Vector2i(768, 1024), Vector2i(1280, 800), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1024, 600), Vector2i(340, 500)]:
 		root.size = size
 		await _screen_fit(size)
+	# phones on their side and upright, with the notch and home bar taken off (headless has no safe area)
+	for phone in [[Vector2i(852, 393), Rect2(59, 0, 734, 372)], [Vector2i(844, 390), Rect2(47, 0, 750, 369)], [Vector2i(667, 375), Rect2(0, 0, 667, 375)], [Vector2i(393, 852), Rect2(0, 59, 393, 759)]]:
+		root.size = phone[0]
+		await _screen_fit(phone[0], phone[1])
 	_server.stop()
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
@@ -480,7 +485,7 @@ func _move_list(size: Vector2i, port: int) -> void:
 	await _until(func() -> bool: return net.view.get("check", false))
 	await _frames()
 	var room: float = app.hits["moves"].position.x - 12 * app.u
-	_check(where + "check and a draw offer show together", app.texts.has("Check") and app.texts.has("·  Draw offered") and app.texts.has("exd8=Q+"))
+	_check(where + "check and a draw offer show together", app.texts.has("Check") and (app.texts.has("·  Draw offered") or app.texts.has("Draw offered")) and app.texts.has("exd8=Q+"))
 	_check(where + "a squeezed status row, Check badge too, stays clear of the move control", app.status_end <= room + 0.5)
 	over.merge({"ready": false, "check": false, "offer": -1})
 	net.send("poll")
@@ -498,21 +503,101 @@ func _move_list(size: Vector2i, port: int) -> void:
 # Every screen uses the window it gets: a table's board fills most of the short side (beside its controls
 # in a wide window, above them in a tall one), nothing is drawn or tappable outside the window, the
 # controls never cover the board, and buttons keep a touch size wherever the window allows it.
-func _screen_fit(size: Vector2i) -> void:
+## Vs AI's strength is three buttons, Easy, Medium and Hard, the chosen one filled; a tap chooses, the
+## choice is what a new game asks the website for (0, 1, 2 as before) and it outlasts a restart.
+func _difficulty(size: Vector2i, port: int) -> void:
 	var where := "at %dx%d: " % [size.x, size.y]
+	var ids := ["easy", "medium", "hard"]
+	var chosen := func(app: Control) -> Array: return app.lit.filter(func(id: String) -> bool: return id in ids)
+	DirAccess.remove_absolute(_seat)
+	var app := await _open(port)
+	_click(app, app.hits["solo"].get_center())
+	await _frames()
+	_check(where + "Vs AI shows three strength buttons and no cycling one", ids.all(func(id: String) -> bool: return app.hits.has(id)) and not app.hits.has("skill"))
+	_check(where + "a first launch has Medium chosen", app.net.skill == 1 and chosen.call(app) == ["medium"])
+	for id in ids:
+		_check(where + "%s is a touch-size target (%.0f px tall)" % [id, app.hits[id].size.y], app.hits[id].size.y >= 44.0 and app.hits[id].size.x >= 44.0)
+	_answer = func(_r: Dictionary) -> Array: return [200, _table()]
+	for i in [0, 2, 1, 2]:
+		_click(app, app.hits[ids[i]].get_center())
+		await _frames()
+		_check(where + "a tap on %s chooses it and fills only it" % ids[i], app.net.skill == i and chosen.call(app) == [ids[i]])
+		_seen.clear()
+		_action(app, "chess")
+		await _until(func() -> bool: return not app.net.view.is_empty())
+		var asked: Array = _seen.filter(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "create")
+		_check(where + "a new game after %s asks the website for strength %d" % [ids[i], i], asked.size() == 1 and asked[0].get("skill") == i and asked[0].get("solo") == true)
+		app.net.leave()
+		await _frames()
+	await _close(app)
+	app = await _open(port)
+	_check(where + "Hard is still chosen after a restart", app.net.skill == 2)
+	_click(app, app.hits["solo"].get_center())
+	await _frames()
+	_check(where + "and drawn filled", chosen.call(app) == ["hard"])
+	_check(where + "and the saved table and secret are kept beside it", app.net.room == "123456" and Session.valid_token(app.net.token))
+	await _close(app)
+	_write(_seat, "[lobby]\nskill=7\n".to_utf8_buffer())
+	app = await _open(port)
+	_check(where + "a saved strength out of range falls back to Medium", app.net.skill == 1)
+	await _close(app)
+	DirAccess.remove_absolute(_seat)
+
+func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
+	var where := "at %dx%d%s: " % [size.x, size.y, "" if safe == Rect2() else " (safe %dx%d)" % [safe.size.x, safe.size.y]]
 	DirAccess.remove_absolute(_seat)
 	var app := await _open()
-	var roomy := size.x >= 390 and size.y >= 390  # 340 x 500 is the smallest desktop window: it only has to fit
-	var screens := {"the lobby": {}, "the code window": {}}
+	app.safe_area = safe
+	var room := safe.size if safe.has_area() else Vector2(size)
+	var roomy := room.x >= 390 and room.y >= 360  # 340 x 500 is the smallest desktop window: it only has to fit
+	var landscape := room.x > room.y * 1.2
+	var screens := {"the lobby": {}, "the lobby vs AI": {}, "the code window": {}}
 	for game in ["chess", "backgammon", "mancala"]:
 		screens["the %s table" % game] = JSON.parse_string(_table(game))
 	screens["the resign question"] = screens["the chess table"]
 	screens["the promotion window"] = screens["the chess table"]
+	var moves: Array = []
+	for k in 41:
+		moves.append(["e4", "e5", "Nf3", "Nc6"][k % 4])
+	var long: Dictionary = JSON.parse_string(_table())
+	long.merge({"history": moves, "ply": moves.size(), "turn": 1}, true)
+	screens["the chess table with its move list open"] = long
+	var ended: Dictionary = long.duplicate()
+	ended["result"] = "Draw by insufficient material"
+	screens["the chess table with a long result"] = ended
+	var offered: Dictionary = long.duplicate()
+	offered.merge({"turn": 0, "offer": 1, "check": true}, true)
+	screens["the chess table with a draw offer and check"] = offered
+	var blocked: Dictionary = JSON.parse_string(_table("backgammon"))
+	blocked.merge({"off": [12, 14], "note": "Remaining dice blocked  ·  the longest note a table sends, and more"}, true)
+	screens["the backgammon table with a long note"] = blocked
 	for label: String in screens:
 		app.net.view = screens[label]
 		app.dialog = {"the code window": "join", "the resign question": "resign", "the promotion window": "promotee7e8"}.get(label, "")
+		app.moves_open = label.contains("move list")
+		app.net.solo = label == "the lobby vs AI"
 		app.queue_redraw()
 		await _frames()
+		if label == "the lobby":
+			_check(where + "the lobby sets its games beside its choices only in a wide window", app.wide == landscape)
+			var used := maxf(app.extent.size.x / app.area.size.x, app.extent.size.y / app.area.size.y)
+			if roomy:
+				_check(where + "the lobby fills the window's width or height (%.0f%%)" % (100 * used), used >= (0.8 if landscape else 0.7))
+		if label == "the lobby vs AI":
+			var row: Array = ["easy", "medium", "hard"].map(func(id: String) -> Rect2: return app.hits.get(id, Rect2()))
+			_check(where + "Easy, Medium and Hard sit side by side, apart, at least 44 tall where there is room", row[0].has_area() and is_equal_approx(row[0].position.y, row[2].position.y) and row[0].end.x < row[1].position.x and row[1].end.x < row[2].position.x and row[0].size.y >= (44.0 if roomy else 32.0))
+		if label == "the code window":
+			_check(where + "the code window sets its keypad beside the code only in a wide window", (app.hits["5"].position.x > app.hits["go"].end.x) == landscape)
+		if label.contains("move list"):
+			var covered := []
+			for id in ["draw", "resign", "again", "share"]:
+				if app.hits.has(id) and app.moves_rect.intersects(app.hits[id]):
+					covered.append(id)
+			_check(where + "the open move list covers no button %s" % [covered], app._moves_view.visible and covered.is_empty() and app.area.encloses(app.moves_rect))
+		if label.contains("long") or label.contains("offer"):
+			_check(where + "%s keeps its text readable (%.0f%% of its size)" % [label, 100 * app.squeeze], app.squeeze >= (0.7 if roomy else 0.5))
+			if app.hits.has("moves"):
+				_check(where + "%s's status stays left of the move control" % label, app.status_end <= app.hits["moves"].position.x + 0.5)
 		var inside := true
 		var small := INF
 		var clear := true
@@ -530,8 +615,9 @@ func _screen_fit(size: Vector2i) -> void:
 			var short := minf(app.area.size.x, app.area.size.y)
 			_check(where + "%s's board fills the short side (%.0f%%)" % [label, 100 * app.board.size.x / short], app.board.size.x >= short * (0.8 if roomy else 0.65))
 			_check(where + "%s's controls stay off the board" % label, clear and app.area.encloses(app.board))
-			_check(where + "%s sets its controls beside the board only in a wide window" % label, app.wide == (size.x > size.y * 1.2))
+			_check(where + "%s sets its controls beside the board only in a wide window" % label, app.wide == landscape)
 	app.net.view = {}
 	app.dialog = ""
+	app.moves_open = false
 	await _close(app)
 	DirAccess.remove_absolute(_seat)

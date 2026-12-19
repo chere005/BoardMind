@@ -14,7 +14,7 @@ var path := "user://seat.cfg"
 var token := ""
 var room := ""
 var solo := false
-var skill := 1
+var skill := 1  # the AI's strength: 0 Easy, 1 Medium, 2 Hard; kept in seat.cfg
 var view := {}
 var notice := ""
 var pending := ""
@@ -38,6 +38,8 @@ func _ready() -> void:
 		var table: Variant = cfg.get_value("seat", "room", "")
 		token = saved if saved is String and valid_token(saved) else ""
 		room = table if table is String and valid_room(table) else ""
+		var strength: Variant = cfg.get_value("lobby", "skill", 1)
+		skill = int(strength) if strength is int and strength in [0, 1, 2] else 1
 	if token.is_empty():
 		token = _new_token()
 	set_process(false)
@@ -134,11 +136,7 @@ func _done(result: int, status: int, _headers: PackedStringArray, body: PackedBy
 		view.last = view.last.map(func(i: Variant) -> int: return int(i) if i is float else -1)  # JSON numbers are floats; `in` needs ints
 		room = view.room
 		set_process(true)
-		if path != "":
-			var cfg := ConfigFile.new()
-			cfg.set_value("seat","token",token)
-			cfg.set_value("seat","room",room)
-			cfg.save(path)
+		_save()
 	elif data.has("board"):
 		_lost()  # not a whole table: keep what is shown and ask again
 		return
@@ -157,10 +155,19 @@ func _failed(action: String, message: String) -> void:
 
 func _forget() -> void:
 	room = ""
+	_save()
+
+## The AI's strength for the next game, remembered across launches.
+func set_skill(level: int) -> void:
+	skill = clampi(level, 0, 2)
+	_save()
+
+func _save() -> void:
 	if path != "":
 		var cfg := ConfigFile.new()
 		cfg.set_value("seat","token",token)
-		cfg.set_value("seat","room","")
+		cfg.set_value("seat","room",room)
+		cfg.set_value("lobby","skill",skill)
 		cfg.save(path)
 
 func _process(delta: float) -> void:

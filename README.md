@@ -23,7 +23,7 @@ Chess, Backgammon and Mancala for one or two players for iOS, macOS, Windows and
 - tools/dtp.sh runs preflight, exports into the mounted SPACE build area (or the ClaudeDev image when SPACE is absent), signs and notarizes separate Mac downloads, publishes the website and release.json while retaining previous download links, installs the universal Mac app, tags and pushes. tools/ios.sh builds the signed iOS app in the same build area (SPACE, else ClaudeDev; needs only Xcode's iOS SDK, no DeviceSupport) and installs it, never launching, on the phone named by BOARDMIND_PHONE in the environment; a failed iPhone build does not undo the release. No simulator runs: Godot 4.6's iOS templates ship an x86_64-only simulator library and the iOS 26 runtime refuses x86_64 apps.
 - core/update_check.gd + ui/updater.gd + tools/windows/installer.nsi are the Windows setup and signed in-app updater (README: Install and updates); tests/update.gd checks them.
 
-Vs AI offers Easy, Medium and Hard in the lobby. The host's selection applies to the next game.
+Vs AI offers Easy, Medium and Hard as three buttons in the lobby, the chosen one filled. The choice applies to the next game and is kept in the seat file across launches.
 
 ## Install and updates
 
