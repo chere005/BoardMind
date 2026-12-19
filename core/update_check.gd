@@ -118,6 +118,18 @@ static func verify_signature(data: PackedByteArray, signature: PackedByteArray, 
 		return false
 	return Crypto.new().verify(HashingContext.HASH_SHA256, sha256(data), signature, key)
 
+## `url` with x=<token> added to its query, so the edge cache passes the request to the site.
+static func cache_busted(url: String, token: String) -> String:
+	return "%s%sx=%s" % [url, "&" if url.contains("?") else "?", token]
+
+## Arguments for the Windows setup started by the updater. A copy the setup installed (uninstall.exe beside the
+## exe) updates silently in place and starts again. Any other copy (the bare-exe zip) gets the setup's own pages,
+## so the person sees where it installs (it can be this copy's folder) instead of a second copy appearing silently.
+static func setup_args(exe_path: String) -> PackedStringArray:
+	if FileAccess.file_exists(exe_path.get_base_dir().path_join("uninstall.exe")):
+		return PackedStringArray(["/S", "/UPDATE"])
+	return PackedStringArray()
+
 ## The file's SHA-256 is the listed one for `name` (a file the sums do not list never matches).
 static func file_matches(path: String, name: String, sums: Dictionary) -> bool:
 	return sums.has(name) and FileAccess.file_exists(path) and FileAccess.get_sha256(path) == sums[name]

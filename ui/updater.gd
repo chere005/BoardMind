@@ -2,7 +2,10 @@
 ## Checks <site>/<slug>/release.json at launch and every 6 h; a newer version shows a small bar at the bottom
 ## (Install / Later). Install downloads SHA256SUMS.txt and its signature, checks the signature with the key built
 ## into the app, downloads the platform asset and checks its SHA-256; any failure shows a message and runs nothing.
-## Windows: runs the setup with /S /UPDATE and quits. macOS: unzips, checks codesign and the Team ID, then a detached
+## The feed, the sums and the signature are fetched with ?x=<random> (the site's edge cache serves old copies for
+## minutes after a release); redirects are refused, so every request stays on the https URL it starts with.
+## Windows: runs the setup with /S /UPDATE and quits (a copy the setup did not install gets the setup's pages
+## instead, so it never silently installs a second copy). macOS: unzips, checks codesign and the Team ID, then a detached
 ## script swaps the .app after this process exits and reopens it. Never on web or iOS. Never blocks play.
 extends Control
 
@@ -71,7 +74,7 @@ func check() -> Dictionary:
 	if _busy or not UpdateCheck.supported(os_name):
 		return {}
 	_busy = true
-	var r := await _fetch(feed)
+	var r := await _fetch(feed, "", true)
 	_busy = false
 	offer = {}
 	if r.get("ok", false):
@@ -95,8 +98,8 @@ func install() -> void:
 	_say("Downloading %s" % offer["version"])
 	wipe(cache_dir)
 	DirAccess.make_dir_recursive_absolute(cache_dir)
-	var sums := await _fetch(offer["sums_url"])
-	var sig := await _fetch(offer["sig_url"])
+	var sums := await _fetch(offer["sums_url"], "", true)
+	var sig := await _fetch(offer["sig_url"], "", true)
 	if not sums.get("ok", false) or not sig.get("ok", false):
 		_fail("Could not download the update.")
 		return
@@ -128,7 +131,8 @@ func _apply(path: String) -> void:
 	quit_requested.emit()
 
 func _apply_windows(setup: String) -> String:
-	return "" if OS.create_process(setup, ["/S", "/UPDATE"]) > 0 else "Could not start the installer."
+	var args := UpdateCheck.setup_args(OS.get_executable_path())
+	return "" if OS.create_process(setup, args) > 0 else "Could not start the installer."
 
 func _apply_mac(zip: String) -> String:
 	var current := OS.get_executable_path().get_base_dir().get_base_dir().get_base_dir()
@@ -190,13 +194,17 @@ static func _team(app: String) -> String:
 func _url_ok(url: String) -> bool:
 	return url.begins_with("https://") or (_loose and url.begins_with("http://127.0.0.1"))
 
-## {"ok": bool, "body": PackedByteArray}; `file` saves the body there instead.
-func _fetch(url: String, file := "") -> Dictionary:
+## {"ok": bool, "body": PackedByteArray}; `file` saves the body there instead; `fresh` adds ?x=<random>
+## (small files whose name stays the same from one release to the next; the versioned assets never go stale).
+func _fetch(url: String, file := "", fresh := false) -> Dictionary:
 	if not _url_ok(url):
 		return {}
+	if fresh:
+		url = UpdateCheck.cache_busted(url, "%08x%08x" % [randi(), randi()])
 	var http := HTTPRequest.new()
 	http.timeout = 60
 	http.accept_gzip = false
+	http.max_redirects = 0  # a redirect fails the request: no hop to another scheme or host
 	if file == "":
 		http.body_size_limit = 1 << 20
 	else:

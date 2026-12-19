@@ -12,6 +12,8 @@ var _server := TCPServer.new()
 var _peers: Array[StreamPeerTCP] = []
 var _bufs: Array[PackedByteArray] = []
 var _routes := {}  ## path -> PackedByteArray
+var _redirects := {}  ## path -> Location (a 302)
+var _requests: Array[String] = []  ## request targets as sent, query included
 var _hits := 0
 var _dir := OS.get_cache_dir().path_join("boardmind-update-test")
 
@@ -103,6 +105,21 @@ func _pure() -> void:
 	_check("hash: the listed one matches", UpdateCheck.file_matches(path, "file.bin", {"file.bin": hex}))
 	_check("hash: a wrong one is refused", not UpdateCheck.file_matches(path, "file.bin", {"file.bin": good}))
 	_check("hash: an unlisted file is refused", not UpdateCheck.file_matches(path, "file.bin", {"other.bin": hex}) and not UpdateCheck.file_matches(path + "x", "file.bin", {"file.bin": hex}))
+	# cache buster
+	_check("cache buster: a query is added, or extended", UpdateCheck.cache_busted("https://a/b.json", "1f") == "https://a/b.json?x=1f" and UpdateCheck.cache_busted("https://a/b.json?v=2", "1f") == "https://a/b.json?v=2&x=1f")
+	# Windows setup switches
+	var bare := _dir.path_join("bare")
+	var installed := _dir.path_join("installed")
+	DirAccess.make_dir_recursive_absolute(bare)
+	DirAccess.make_dir_recursive_absolute(installed)
+	FileAccess.open(installed.path_join("uninstall.exe"), FileAccess.WRITE).close()
+	_check("setup: an installed copy updates silently and starts again", UpdateCheck.setup_args(installed.path_join("BoardMind.exe")) == PackedStringArray(["/S", "/UPDATE"]))
+	_check("setup: a bare copy gets the setup's pages (no silent second copy)", UpdateCheck.setup_args(bare.path_join("BoardMind.exe")).is_empty())
+	# the key in the build
+	var shipped := FileAccess.get_file_as_string(UpdateCheck.KEY_PATH) if FileAccess.file_exists(UpdateCheck.KEY_PATH) else ""
+	var public := CryptoKey.new()
+	_check("key: data/update-key.pub.pem ships and is a public key", shipped.begins_with("-----BEGIN PUBLIC KEY-----") and public.load_from_string(shipped, true) == OK and UpdateCheck.public_key() == shipped)
+	_check("key: a release is offered with the shipped key", not UpdateCheck.offer(feed, "0.6.0", "Windows", "x86_64").is_empty())
 
 # --- loopback ---
 
@@ -124,10 +141,16 @@ func _serve() -> void:
 			_bufs[i].append_array(p.get_data(n)[1])
 		var req := _bufs[i].get_string_from_ascii()
 		if req.contains("\r\n\r\n"):
-			var path := req.split(" ")[1]
+			var target := req.split(" ")[1]
+			var path := target.split("?")[0]
 			_hits += 1
+			_requests.append(target)
 			var body: PackedByteArray = _routes.get(path, PackedByteArray())
-			var head := "HTTP/1.1 %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % ["200 OK" if _routes.has(path) else "404 Not Found", body.size()]
+			var status := "200 OK" if _routes.has(path) else "404 Not Found"
+			if _redirects.has(path):
+				status = "302 Found\r\nLocation: %s" % _redirects[path]
+				body = PackedByteArray()
+			var head := "HTTP/1.1 %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % [status, body.size()]
 			p.put_data(head.to_ascii_buffer())
 			p.put_data(body)
 			p.disconnect_from_host()
@@ -156,6 +179,7 @@ func _updater(base: String) -> Node:
 func _publish(base: String, version: String, setup: PackedByteArray, listed: String, signer: CryptoKey) -> void:
 	var setup_name := "BoardMind-%s-windows-x64-setup.exe" % version
 	var sums := ("%s  %s\n%s  other.zip\n" % [listed, setup_name, "c".repeat(64)]).to_utf8_buffer()
+	_redirects = {}
 	_routes = {
 		"/boardmind/downloads/release.json": _feed(version, [setup_name, "SHA256SUMS.txt", "SHA256SUMS.txt.sig"], base + "/boardmind/downloads").to_utf8_buffer(),
 		"/boardmind/downloads/" + setup_name: setup,
@@ -189,6 +213,7 @@ func _loopback() -> void:
 
 	# 1. a good release: found, signed, hashed, downloaded
 	_publish(base, "0.7.0", setup, hex, pair[0])
+	_requests.clear()
 	var up := _updater(base)
 	var o: Dictionary = await up.check()
 	_check("loopback: a newer release is offered", o.get("version") == "0.7.0" and up._bar.visible)
@@ -196,6 +221,10 @@ func _loopback() -> void:
 	var r := await _wait([up.verified, up.failed])
 	var got: String = str(r["value"])
 	_check("loopback: the download is verified and kept for the installer", r["which"] == "verified" and FileAccess.get_sha256(got) == hex and got.ends_with("windows-x64-setup.exe"))
+	var busted := _requests.filter(func(t: String) -> bool: return t.contains("?x="))
+	var plain := _requests.filter(func(t: String) -> bool: return not t.contains("?"))
+	_check("loopback: the feed, the sums and the signature skip the edge cache", busted.size() == 3 and busted.any(func(t: String) -> bool: return t.begins_with("/boardmind/downloads/release.json?x=")) and busted.any(func(t: String) -> bool: return t.begins_with("/boardmind/downloads/SHA256SUMS.txt?x=")) and busted.any(func(t: String) -> bool: return t.begins_with("/boardmind/downloads/SHA256SUMS.txt.sig?x=")))
+	_check("loopback: the versioned setup is fetched as named", plain == ["/boardmind/downloads/BoardMind-0.7.0-windows-x64-setup.exe"])
 	up.queue_free()
 	await process_frame
 	Updater.wipe(_dir.path_join("dl"))
@@ -234,6 +263,24 @@ func _loopback() -> void:
 	up.install()
 	r = await _wait([up.verified, up.failed])
 	_check("loopback: a missing signature runs nothing", r["which"] == "failed")
+	up.queue_free()
+
+	# 5b. redirects are refused (no hop away from the URL the updater starts with)
+	_publish(base, "0.7.0", setup, hex, pair[0])
+	_routes["/boardmind/downloads/moved.json"] = _routes["/boardmind/downloads/release.json"]
+	_redirects["/boardmind/downloads/release.json"] = base + "/boardmind/downloads/moved.json"
+	up = _updater(base)
+	o = await up.check()
+	_check("loopback: a redirected feed offers nothing", o.is_empty() and not up._bar.visible)
+	up.queue_free()
+	_publish(base, "0.7.0", setup, hex, pair[0])
+	_routes["/boardmind/downloads/moved.exe"] = setup
+	_redirects["/boardmind/downloads/BoardMind-0.7.0-windows-x64-setup.exe"] = base + "/boardmind/downloads/moved.exe"
+	up = _updater(base)
+	await up.check()
+	up.install()
+	r = await _wait([up.verified, up.failed])
+	_check("loopback: a redirected download runs nothing", r["which"] == "failed" and str(r["value"]).contains("download"))
 	up.queue_free()
 
 	# 6. web and iOS never even ask

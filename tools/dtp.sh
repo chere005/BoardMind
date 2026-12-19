@@ -97,7 +97,8 @@ done
 cp build/web/COPYRIGHT.txt build/windows/
 (cd build/windows && zip -q "$dest/web/downloads/BoardMind-$version-windows-x64.zip" BoardMind.exe COPYRIGHT.txt)
 # Windows: per-user setup (the in-app updater runs it with /S /UPDATE); the bare-exe zip stays for compatibility.
-makensis -V2 -DAPP_NAME=BoardMind -DAPP_VERSION="$version" -DSRC_DIR="$PWD/build/windows" \
+# makensis aborts with bad_alloc in the C locale (the tool shell's), so give it a UTF-8 one.
+LC_ALL=en_US.UTF-8 makensis -V2 -DAPP_NAME=BoardMind -DAPP_VERSION="$version" -DSRC_DIR="$PWD/build/windows" \
   -DOUT_FILE="$PWD/$dl/BoardMind-$version-windows-x64-setup.exe" tools/windows/installer.nsi
 test -s "$dl/BoardMind-$version-windows-x64-setup.exe"
 # The apps verify this signature with the key built into them before they trust any download.
@@ -151,13 +152,15 @@ fi
 mv "$stage" "$live" || { if [ -d "$previous" ]; then mv "$previous" "$live"; fi; exit 1; }
 REMOTE
 trap 'unlink build' EXIT
-# Live only when the site serves the built bytes.
-for f in index.html index.js index.wasm index.pck; do
-  served=$(curl -H "Cache-Control: no-cache" -fsS --retry 5 --retry-delay 2 "$url/$f" | shasum -a 256)
+# Live only when the site serves the built bytes. The edge cache ignores no-cache and serves old copies for
+# minutes, so every check asks for ?x=<random> (the updater does the same for the feed, the sums and the signature).
+fresh() { echo "$1?x=$(openssl rand -hex 8)"; }
+for f in index.html index.js index.wasm index.pck downloads/release.json downloads/SHA256SUMS.txt downloads/SHA256SUMS.txt.sig; do
+  served=$(curl -fsS --retry 5 --retry-delay 2 "$(fresh "$url/$f")" | shasum -a 256)
   [ "$served" = "$(shasum -a 256 < "build/web/$f")" ] || { echo "$url/$f is not this build" >&2; exit 1; }
 done
 for f in "$dl"/*; do
-  size=$(curl -H "Cache-Control: no-cache" -fsSI --retry 5 --retry-delay 2 "$url/downloads/$(basename "$f")" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p' | tail -1)
+  size=$(curl -fsSI --retry 5 --retry-delay 2 "$(fresh "$url/downloads/$(basename "$f")")" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p' | tail -1)
   [ "$size" = "$(stat -f %z "$f")" ] || { echo "$url/downloads/$(basename "$f") is not this build" >&2; exit 1; }
 done
 

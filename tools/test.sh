@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+tests/lane.sh
 php tests/chess.php
 php tests/tables.php
 php tests/ai.php
