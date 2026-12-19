@@ -71,6 +71,15 @@ func run() -> void:
 	await request(other,"poll")
 	await request(other,"draw")
 	require(other.view.result=="Draw by agreement","draw")
+	await request(host,"create")
+	await request(other,"join",host.room)
+	await request(host,"poll")
+	for k in 12:  # knights out and back three times: more moves than the old ten-move window
+		var ply: String = ["g1f3","g8f6","f3g1","f6g8"][k%4]
+		var who = host if host.view.turn == host.view.seat else other
+		await request(who,"move",ply)
+		await request(other if who==host else host,"poll")
+	require(host.view.ply==12 and host.view.history.size()==12 and host.view.history[0]=="Nf3","whole move history")
 	for kind in ["mancala","backgammon"]:
 		await request(host,"create",kind)
 		await request(other,"join",host.room)
