@@ -1,0 +1,152 @@
+# Linux smoke test of a PUBLISHED build (dispatch only). On ubuntu x86_64 and arm64: download
+# <App>-<version>-linux-<arch>.tar.gz from the site, check it against SHA256SUMS.txt, unpack it, boot the binary
+# headless (--headless --quit-after), then run it for 20 s under Xvfb with Mesa software GL (opengl3, x11) and take a
+# screenshot of the display. A job fails on a crash, an ERROR line, no window or a blank screen.
+#
+# No artifact actions (AgentSuite/ci.md): the screenshot is printed into the job log as base64 between
+# "LINUX-SMOKE-PNG-BEGIN <arch>" and "LINUX-SMOKE-PNG-END", the app's stdout/stderr in full before it.
+#   gh workflow run linux-smoke.yml --ref main [-f version=x.y.z]     (never `gh run rerun`)
+# QUIET CI: a person's run only hands off to github-actions[bot]; every job is continue-on-error, so read the jobs.
+name: Linux smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version to test (blank = release.json's tag_name)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.triggering_actor != 'github-actions[bot]' && format('handoff-{0}', github.run_id) || format('linux-smoke-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  APP: BoardMind
+  SITE: https://seancheren.com/boardmind/downloads
+
+jobs:
+  handoff:
+    name: Hand off to the bot
+    if: github.triggering_actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUTS: ${{ toJSON(inputs) }}
+    steps:
+      - name: Dispatch this workflow as github-actions[bot]
+        shell: bash
+        run: |
+          set -euo pipefail
+          wf="${GITHUB_WORKFLOW_REF%%@*}"; wf="${wf##*/}"
+          json="$INPUTS"
+          [ -n "$json" ] && [ "$json" != null ] || json='{}'
+          json=$(jq -c 'with_entries(select(.value != null) | .value |= tostring)' <<< "$json")
+          echo "dispatching $wf at $GITHUB_REF_NAME with $json"
+          for i in 1 2 3 4 5; do
+            if gh workflow run "$wf" --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" --json <<< "$json"; then
+              echo "### Handed off to github-actions[bot]" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep $((i * 10))
+          done
+          echo "::error title=Handoff failed::could not dispatch $wf"
+          exit 1
+
+  smoke:
+    name: Smoke ${{ matrix.arch }}
+    if: github.triggering_actor == 'github-actions[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION_IN: ${{ inputs.version }}
+    steps:
+      - name: Tools (Xvfb, Mesa, ImageMagick)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth x11-utils xdotool imagemagick mesa-utils libgl1-mesa-dri libglx-mesa0 \
+            libxcursor1 libxinerama1 libxrandr2 libxi6 libxkbcommon0 libxkbcommon-x11-0 libasound2t64 libpulse0 libdbus-1-3 >/dev/null
+
+      - name: Download, verify, unpack
+        run: |
+          set -euo pipefail
+          mkdir -p dl && cd dl
+          v="$VERSION_IN"
+          if [ -z "$v" ]; then
+            curl -fsSL --retry 3 "$SITE/release.json?nocache=$RANDOM" -o release.json
+            v=$(jq -r .tag_name release.json)
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          f="$APP-$v-linux-$ARCH.tar.gz"
+          curl -fsSL --retry 3 "$SITE/$f" -o "$f"
+          curl -fsSL --retry 3 "$SITE/SHA256SUMS.txt?nocache=$RANDOM" -o SHA256SUMS.txt
+          grep -E "  $f\$" SHA256SUMS.txt > want.txt || { echo "::error::$f is not in SHA256SUMS.txt"; exit 1; }
+          sha256sum -c want.txt
+          tar -tvzf "$f"
+          tar -xzf "$f"
+          test -x "$APP/$APP"
+          file "$APP/$APP"
+          echo "BIN=$PWD/$APP/$APP" >> "$GITHUB_ENV"
+
+      - name: Headless boot (--headless --quit-after)
+        run: |
+          set -uo pipefail
+          home=$(mktemp -d)
+          HOME=$home XDG_DATA_HOME=$home/.local/share timeout 60 "$BIN" --headless --audio-driver Dummy --quit-after 600 > headless.log 2>&1
+          code=$?
+          cat headless.log
+          echo "exit code $code"
+          [ "$code" = 0 ] || { echo "::error::headless boot exited $code"; exit 1; }
+          ! grep -nE '^(ERROR|SCRIPT ERROR|USER ERROR)|crashed with signal' headless.log || { echo "::error::headless boot printed an error"; exit 1; }
+
+      - name: Run 20 s under Xvfb (Mesa llvmpipe) and screenshot
+        run: |
+          set -uo pipefail
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+          Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > xvfb.log 2>&1 &
+          sleep 2
+          glxinfo -B | head -20 || true
+          home=$(mktemp -d)
+          HOME=$home XDG_DATA_HOME=$home/.local/share "$BIN" --rendering-driver opengl3 --display-driver x11 --audio-driver Dummy --verbose > app.log 2>&1 &
+          pid=$!
+          alive=1
+          for _ in $(seq 20); do sleep 1; kill -0 "$pid" 2>/dev/null || { alive=0; break; }; done
+          xwininfo -root -tree | sed -n 1,40p || true
+          windows=$(xdotool search --onlyvisible --name . 2>/dev/null | wc -l)
+          import -display :99 -window root shot.png || true
+          colors=$(identify -format %k shot.png 2>/dev/null || echo 0)
+          [ "$alive" = 0 ] || { kill "$pid"; sleep 2; kill -9 "$pid" 2>/dev/null || true; }
+          wait "$pid"; code=$?
+          echo "::group::app stdout/stderr"; cat app.log; echo "::endgroup::"
+          echo "alive after 20 s: $alive; exit code $code; visible windows: $windows; screenshot colours: $colors"
+          echo "LINUX-SMOKE-PNG-BEGIN $ARCH"; base64 -w 0 shot.png || true; echo; echo "LINUX-SMOKE-PNG-END"
+          {
+            echo "### $APP $VERSION linux-$ARCH"
+            echo "alive after 20 s: $alive, visible windows: $windows, screenshot colours: $colors"
+          } >> "$GITHUB_STEP_SUMMARY"
+          fail=0
+          [ "$alive" = 1 ] || { echo "::error::$APP exited (code $code) before 20 s"; fail=1; }
+          if grep -nE '^(ERROR|SCRIPT ERROR|USER ERROR)|crashed with signal' app.log; then echo "::error::$APP printed an error"; fail=1; fi
+          [ "$windows" -ge 1 ] || { echo "::error::no visible window"; fail=1; }
+          [ "$colors" -ge 8 ] || { echo "::error::the screen is blank ($colors colours)"; fail=1; }
+          exit $fail
