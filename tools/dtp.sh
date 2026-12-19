@@ -48,13 +48,10 @@ tools/test.sh
 
 echo "== export $version"
 # .gdignore stops Godot importing its own output.
-# SPACE build area, else the ClaudeDev image on Big Music.
-space=$HOME/Library/Developer/SpaceDevelopment
-if ! mount | grep -q " on $space (apfs"; then
-  space=$HOME/Library/Developer/ClaudeDev
-  mount | grep -q " on $space (apfs" || { echo "no APFS build area: mount SPACE or the ClaudeDev image" >&2; exit 1; }
-fi
-dest="$space/BoardMind/$version"
+# Build area: the ClaudeDev image (Big Music CLAUDIO folder), attached as APFS.
+area=$HOME/Library/Developer/ClaudeDev
+mount | grep -q " on $area (apfs" || { echo "ClaudeDev build image is not mounted at $area" >&2; exit 1; }
+dest="$area/BoardMind/$version"
 mkdir -p "$dest"
 if [ ! -e build ] && [ ! -L build ]; then ln -s "$dest" build; fi
 [ "$(readlink build)" = "$dest" ] || { echo "Unexpected build path"; exit 1; }

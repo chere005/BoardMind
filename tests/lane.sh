@@ -19,7 +19,7 @@ check "data/update-key.pub.pem is an RSA public key" "openssl pkey -pubin -in da
 ios=tools/ios.sh
 check "ios.sh parses" "bash -n $ios"
 check "ios.sh does not need iOS DeviceSupport" "! grep -v '^ *#' $ios | grep -q 'DeviceSupport'"
-check "ios.sh falls back to the ClaudeDev image" "grep -q 'Library/Developer/ClaudeDev' $ios"
+check "ios.sh and dtp.sh build in the ClaudeDev image, never SPACE" "grep -q 'Library/Developer/ClaudeDev' $ios && grep -q 'Library/Developer/ClaudeDev' $lane && ! grep -qE 'SpaceDevelopment|/Volumes/SPACE' $ios $lane"
 check "ios.sh clears simulator DerivedData out of the export dir" "grep -q \"! -name DerivedData -exec rm -rf\" $ios"
 check "ios.sh never launches the app" "! grep -qE 'devicectl device process|simctl launch' $ios"
 check "dtp.sh runs the iPhone lane without SPACE" "grep -q 'tools/ios.sh \"\$dest/ios\" ||' $lane && ! grep -q on_space $lane"
