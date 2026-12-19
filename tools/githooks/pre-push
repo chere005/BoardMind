@@ -1,0 +1,39 @@
+#!/bin/sh
+# Pre-push guard for the public repository (install: ln -s ../../tools/githooks/pre-push .git/hooks/pre-push).
+# Only main and x.y.z release tags may go to the public repo, every commit must carry the owner's noreply identity,
+# and MindSuite's public scan (tools/publish/public-scan.sh, with its local needle and digest lists) must come back clean
+# over main and the tags as they would be after this push. Other remotes (the private -history repo) are not checked.
+set -eu
+url=$2
+case $url in
+  *[:/]chere005/GameMind|*[:/]chere005/GameMind.git|*[:/]chere005/BoardMind|*[:/]chere005/BoardMind.git) ;;
+  *) exit 0 ;;
+esac
+identity='Sean Cheren <28164815+chere005@users.noreply.github.com>'
+scan=${MIND_PUBLIC_SCAN:-$HOME/GIT/MindSuite/tools/publish/public-scan.sh}
+[ -f "$scan" ] || { echo "pre-push: $scan not found; nothing goes public unscanned" >&2; exit 1; }
+root=$(git rev-parse --show-toplevel)
+zero=0000000000000000000000000000000000000000
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/public-push.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+git init -q --bare "$tmp/m.git"
+git -C "$tmp/m.git" fetch -q "$root" 'refs/tags/*:refs/tags/*'
+while read -r lref lsha rref rsha; do
+  case $rref in
+    refs/heads/main) ;;
+    refs/tags/*) echo "${rref#refs/tags/}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "pre-push: tag $rref is not x.y.z" >&2; exit 1; } ;;
+    *) echo "pre-push: only main and x.y.z tags go to the public repo, not $rref" >&2; exit 1 ;;
+  esac
+  [ "$lsha" != "$zero" ] || { echo "pre-push: deleting $rref is refused" >&2; exit 1; }
+  range=$lsha; [ "$rsha" = "$zero" ] || range="$rsha..$lsha"
+  bad=$(git log --format='%an <%ae>%n%cn <%ce>' "$range" 2>/dev/null | grep -vxF "$identity" | sort -u || true)
+  [ -z "$bad" ] || { echo "pre-push: commits in $rref carry an identity other than the owner's noreply one" >&2; exit 1; }
+  git -C "$tmp/m.git" fetch -q "$root" "+$lref:$rref"
+done
+git -C "$tmp/m.git" rev-parse -q --verify refs/heads/main >/dev/null || git -C "$tmp/m.git" fetch -q "$root" refs/heads/main:refs/heads/main
+if ! sh "$scan" --from "$tmp/m.git" --work "$tmp" --expect-ref refs/heads/main --expect-ref 'refs/tags/*' \
+     --allow-identity '^Sean Cheren <28164815\+chere005@users\.noreply\.github\.com>$' > "$tmp/scan.txt" 2>&1; then
+  grep -E 'RESULT|FAIL|cannot' "$tmp/scan.txt" | head -40 >&2
+  echo "pre-push: the public scan is not clean; nothing pushed (full run: sh $scan --list --from $root ...)" >&2
+  exit 1
+fi

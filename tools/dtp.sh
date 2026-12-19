@@ -7,7 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 godot=${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}
-identity="Developer ID Application: Sean Cheren (TEAMID0000)"
+identity=${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
+[ -n "$identity" ] || { echo "no Developer ID Application identity in the keychain (or set CODESIGN_IDENTITY)" >&2; exit 1; }
 profile=${NOTARY_PROFILE:-DisplayMind}  # notarytool keychain profile, shared by the apps
 host=ssh.nyc1.nearlyfreespeech.net
 url=https://seancheren.com/boardmind

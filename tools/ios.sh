@@ -22,7 +22,16 @@ fi
 
 echo "== export"
 rm -rf "$dir/BoardMind" "$dir/BoardMind.xcodeproj" && mkdir -p "$dir"
+# The team id is not in the repo: the iOS preset gets it for this export only, then is put back.
+team=${APPLE_TEAM_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"Developer ID Application: .* (\([A-Z0-9]\{10\}\))".*/\1/p' | head -1)}
+[ -n "$team" ] || { echo "no Apple team id: set APPLE_TEAM_ID or install the Developer ID certificate" >&2; exit 1; }
+presets=$(mktemp)
+cp export_presets.cfg "$presets"
+trap 'cp "$presets" export_presets.cfg; rm -f "$presets"' EXIT
+sed -i '' "s/^application\/app_store_team_id=\"\"$/application\/app_store_team_id=\"$team\"/" export_presets.cfg
+grep -q "^application/app_store_team_id=\"$team\"$" export_presets.cfg
 "$godot" --headless --path . --export-release iOS "$dir/BoardMind.ipa" > "$dir/export.log" 2>&1
+cp "$presets" export_presets.cfg
 test -d "$dir/BoardMind.xcodeproj"
 
 echo "== launch screen follows the theme"
@@ -63,7 +72,7 @@ xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || { echo "Xcode iOS SDK mi
 find "$dir" -mindepth 1 -maxdepth 1 -name 'DerivedData*' ! -name DerivedData -exec rm -rf {} +
 xcodebuild -project "$dir/BoardMind.xcodeproj" -scheme BoardMind -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$dir/DerivedData" \
-  CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM=TEAMID0000 -allowProvisioningUpdates build > "$dir/build.log" 2>&1
+  CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" -allowProvisioningUpdates build > "$dir/build.log" 2>&1
 app=$dir/DerivedData/Build/Products/Release-iphoneos/BoardMind.app
 test -d "$app"
 
