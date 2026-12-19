@@ -36,6 +36,9 @@ var area := Rect2()
 var copied := false
 var _version := -1
 var u := 1.0
+var wide := false  # the table's board on the left with its controls in a column on the right (tests read it)
+var column := Rect2()  # where the table's bar, status, note and buttons go: the board's width, or the right column
+var extent := Rect2()  # everything _box and _text drew on the app this frame (tests read it)
 var moves_open := false  # the move list dropdown
 var moves_scroll := 0.0  # how far the list is scrolled up from the newest move, in pixels
 var moves_rect := Rect2()
@@ -182,6 +185,12 @@ func _box(r: Rect2, color: Color, radius: float, edge := Color.TRANSPARENT, canv
 	style.set_border_width_all(1 if edge.a > 0 else 0)
 	style.border_color = edge
 	(canvas if canvas else self).draw_style_box(style,r)
+	if not canvas:
+		_reach(r)
+
+## Grows extent by r (what tests check stays inside the area).
+func _reach(r: Rect2) -> void:
+	extent = r if extent.size == Vector2.ZERO else extent.merge(r)
 
 ## One line of text centred on pos.y, shrunk to fit width; align -1 starts at pos.x, 0 centres, 1 ends there.
 ## Returns the width drawn.
@@ -195,6 +204,8 @@ func _text(pos: Vector2, label: String, px: float, ink: Color, width: float, str
 	var baseline := (face.get_ascent(n)-face.get_descent(n))*0.5
 	(canvas if canvas else self).draw_string(face,Vector2(pos.x-w*(align+1)*0.5,pos.y+baseline),label,HORIZONTAL_ALIGNMENT_LEFT,-1,n,ink)
 	texts.append(label)
+	if not canvas and w > 0:
+		_reach(Rect2(pos.x-w*(align+1)*0.5,pos.y-n*0.5,w,n))
 	return w
 
 func _measure(label: String, px: float, strong := false) -> float:
@@ -253,11 +264,13 @@ func _piece(p: String, pos: Vector2, side: float) -> void:
 func _draw() -> void:
 	hits.clear()
 	texts.clear()
+	extent = Rect2()
+	wide = false
 	area = Rect2(Vector2.ZERO,size)
 	if OS.has_feature("mobile") and not OS.has_feature("web"):
 		area = area.intersection(Rect2(DisplayServer.get_display_safe_area()))
 	draw_rect(Rect2(Vector2.ZERO,size),colors.background)
-	u = minf(area.size.x/390,area.size.y/660)
+	u = minf(area.size.x/390,area.size.y/660)  # the tall layouts: a 390 x 660 column
 	if net.view.is_empty():
 		_lobby()
 	else:
@@ -268,15 +281,34 @@ func _draw() -> void:
 	if dialog != "" and (dialog == "join" or not net.view.is_empty()):
 		_modal()
 
+## Pixels per point of the screen (2 on a Retina Mac, 3 on most iPhones); 1 where Godot does not know it.
+func _points() -> float:
+	if DisplayServer.get_name() == "headless":
+		return 1.0
+	return maxf(1.0,DisplayServer.screen_get_scale())
+
+## The scale for a layout that needs w x h units: as big as the tall layouts' scale, and in a short
+## wide window at least one pixel per point so buttons keep their touch size, never more than still fits.
+func _scale_for(w: float, h: float) -> float:
+	var fit := minf(area.size.x/w,area.size.y/h)
+	return minf(fit,maxf(minf(area.size.x/390,area.size.y/660),_points()))
+
 func _lobby() -> void:
+	var wide_u := _scale_for(728,380)
+	if wide_u > u*1.05:  # a short wide window: the choices on the left, the games on the right
+		u = wide_u
+		wide = true
 	var mid := area.get_center()
-	_text(mid-Vector2(0,275*u),"BoardMind",43*u,colors["heading-1"],330*u,true)
-	_button("solo","Vs AI",mid+Vector2(-84,-211)*u,158*u,44*u,net.solo)
-	_button("friend","Two players",mid+Vector2(84,-211)*u,158*u,44*u,not net.solo)
+	var games := mid+Vector2(182*u,0) if wide else mid+Vector2(0,-46*u)  # the middle game card
+	var choices := mid-Vector2(182*u,0) if wide else mid  # the left column's centre, or the screen's
+	var y: Array = [-130,-66,6,70,122] if wide else [-275,-211,143,209,260]  # title, mode, AI or join, resume, notice
+	_text(choices+Vector2(0,y[0]*u),"BoardMind",43*u,colors["heading-1"],330*u,true)
+	_button("solo","Vs AI",choices+Vector2(-84,y[1])*u,158*u,44*u,net.solo)
+	_button("friend","Two players",choices+Vector2(84,y[1])*u,158*u,44*u,not net.solo)
 	var art := Boards.new(self)
 	for i in 3:
 		var game: String = ["chess","backgammon","mancala"][i]
-		var pos := mid+Vector2(0,(i-1)*91-46)*u
+		var pos := games+Vector2(0,(i-1)*91)*u
 		var rect := Rect2(pos-Vector2(166,40)*u,Vector2(332,80)*u)
 		hits[game]=rect
 		_box(rect,colors.key,15*u,colors.border)
@@ -290,16 +322,16 @@ func _lobby() -> void:
 		_text(pos+Vector2(14*u,0),game.capitalize(),23*u,colors.text,176*u,true)
 		_text(pos+Vector2(141*u,0),"›",33*u,colors.accent,22*u)
 	if net.solo:
-		_button("skill","AI · "+["Easy","Medium","Hard"][net.skill]+" ›",mid+Vector2(0,143)*u,332*u,55*u,true)
+		_button("skill","AI · "+["Easy","Medium","Hard"][net.skill]+" ›",choices+Vector2(0,y[2]*u),332*u,55*u,true)
 	else:
-		_button("join","Join with code",mid+Vector2(0,143*u),332*u,55*u,true)
+		_button("join","Join with code",choices+Vector2(0,y[2]*u),332*u,55*u,true)
 	if net.room != "":
-		_button("resume","Resume  ·  "+net.room,mid+Vector2(0,209*u),332*u,49*u)
+		_button("resume","Resume  ·  "+net.room,choices+Vector2(0,y[3]*u),332*u,49*u)
 	if dialog != "join":
 		if net.pending in ["","poll"]:
-			_text(mid+Vector2(0,260*u),net.notice,16*u,colors.danger,360*u)
+			_text(choices+Vector2(0,y[4]*u),net.notice,16*u,colors.danger,(332 if wide else 360)*u)
 		else:
-			_button("stop","Connecting…  Cancel",mid+Vector2(0,264*u),200*u,36*u)
+			_button("stop","Connecting…  Cancel",choices+Vector2(0,(y[4]+4)*u),200*u,44*u)
 
 func _square(i: int) -> Rect2:
 	var k := i if net.view.seat == 0 else 63-i
@@ -318,26 +350,51 @@ func _table(v: Dictionary) -> void:
 	var chess := game == "chess"
 	var solo: bool = v.get("solo",false)
 	var info := _info(v,game)
-	var edge := 8*u if chess else 0.0  # the chess frame sits outside the squares
-	var above := 99*u+edge
-	var below := (91*u if info != "" else 67*u)+edge
-	var s := minf(area.size.x-40*u,area.size.y-above-below-64*u)
+	var frame := 8.0 if chess else 0.0  # the chess frame sits outside the squares, in u
+	# tall: the bar and status above the board, the note and buttons below, all as wide as the board
+	var above := 99+frame
+	var below := (91 if info != "" else 67)+frame
+	var s := minf(area.size.x-40*u,area.size.y-(above+below+64)*u)
+	# wide: the board as tall as the window, the rest in a column beside it, when that makes it clearly bigger
+	var side_u := _scale_for(712,380)
+	var side := minf(area.size.y-(24+2*frame)*side_u,area.size.x-(24+20+300+2*frame)*side_u)
+	wide = side > s*1.1
 	var mid := area.get_center()
-	board = Rect2(Vector2(mid.x-s/2,mid.y-(s+above+below)/2+above),Vector2.ONE*s)
-	var left := board.position.x-edge
-	var right := board.end.x+edge
-	var top := board.position.y-edge
-	var bottom := board.end.y+edge
-	# top bar: the way out, the game, the code or the opponent
-	var bar := top-82*u
-	_pill("leave",[["Tables",true,colors.text]],Vector2(left,bar),-1,-1)
-	if solo:
-		_pill("",[["Vs AI",true,colors["text-muted"]]],Vector2(right,bar),1,0,false,false)
+	var bar: float  # the rows' centres
+	var row: float
+	var note: float
+	var y: float
+	if wide:
+		u = side_u
+		s = side
+		var gap := 20*u
+		var w := clampf(area.size.x-s-(24+2*frame)*u-gap,300*u,360*u)
+		var x0 := mid.x-(s+2*frame*u+gap+w)/2
+		board = Rect2(Vector2(x0+frame*u,mid.y-s/2),Vector2.ONE*s)
+		column = Rect2(Vector2(board.end.x+frame*u+gap,board.position.y-frame*u),Vector2(w,s+2*frame*u))
+		bar = column.position.y+16*u
+		row = bar+54*u
+		y = column.end.y-23*u
+		note = y-44*u
 	else:
-		_pill("copy",[["Copied" if copied else str(v.room),true,colors.text]],Vector2(right,bar),1)
-	_text(Vector2(mid.x,bar),game.capitalize(),19*u,colors["heading-1"],s-220*u,true)
+		board = Rect2(Vector2(mid.x-s/2,mid.y-(s+(above+below)*u)/2+above*u),Vector2.ONE*s)
+		column = board.grow(frame*u)
+		bar = column.position.y-82*u
+		row = column.position.y-28*u
+		note = column.end.y+24*u
+		y = column.end.y+(68 if info != "" else 44)*u
+	var left := column.position.x
+	var right := column.end.x
+	var x := column.get_center().x
+	# top bar: the way out, the game, the code or the opponent
+	var out := _pill("leave",[["Tables",true,colors.text]],Vector2(left,bar),-1,-1)
+	var them: Rect2
+	if solo:
+		them = _pill("",[["Vs AI",true,colors["text-muted"]]],Vector2(right,bar),1,0,false,false)
+	else:
+		them = _pill("copy",[["Copied" if copied else str(v.room),true,colors.text]],Vector2(right,bar),1)
+	_text(Vector2(x,bar),game.capitalize(),19*u,colors["heading-1"],2*minf(x-out.end.x,them.position.x-x)-16*u,true)
 	# status row: whose move (or the result), and the moves dropdown for chess
-	var row := top-28*u
 	var end := right
 	if chess and v.ready:
 		end = _moves_pill(v,Vector2(right,row)).position.x-12*u
@@ -346,12 +403,9 @@ func _table(v: Dictionary) -> void:
 		"chess": _board(v)
 		"mancala": Boards.new(self).mancala(v,board)
 		"backgammon": Boards.new(self).backgammon(v,board,picked)
-	var y := bottom+44*u
 	if info != "":
-		_text(Vector2(mid.x,bottom+24*u),info,14*u,colors["text-muted"],s)
-		y = bottom+68*u
-	var x := mid.x
-	var full := right-left  # the buttons line up with the board's outer edge
+		_text(Vector2(x,note),info,14*u,colors["text-muted"],column.size.x)
+	var full := right-left  # the buttons line up with the board's outer edge, or fill the column
 	var half := (full-10*u)/2
 	if not v.ready:
 		_button("share","Copy invite link",Vector2(x,y),full,46*u,true)
@@ -488,10 +542,11 @@ func _close_moves() -> void:
 func _moves_panel(v: Dictionary) -> void:
 	var rows := move_rows(v).size()
 	var anchor: Rect2 = hits.get("moves",Rect2())
-	var w := minf(220*u,board.size.x)
-	var right := board.end.x+8*u
+	var w := minf(220*u,column.size.x)
+	var right := anchor.end.x
 	var row_h := MOVE_ROW*u
-	var most := maxi(3,floori((board.size.y*0.82-2*MOVE_PAD*u)/row_h))
+	var room := minf(board.size.y*0.82,area.end.y-anchor.end.y-12*u)
+	var most := maxi(3,floori((room-2*MOVE_PAD*u)/row_h))
 	var view_h := row_h*clampi(rows,1,most)
 	moves_rect = Rect2(Vector2(right-w,anchor.end.y),Vector2(w,view_h+2*MOVE_PAD*u))
 	_moves_max = maxf(0.0,rows*row_h-view_h)
@@ -635,22 +690,25 @@ func _board(v: Dictionary) -> void:
 	if dragging and drag >= 0:
 		_piece(v.board[drag],pointer,s*1.14)
 
+## The dialog on its own scale (u is put back after), so it fits a short window and keeps touch-size keys;
+## in a short wide window the code window sets its keypad beside the code.
 func _modal() -> void:
 	hits.clear()
 	draw_rect(area,Color(colors.background,0.85))
+	var table_u := u
 	var m := area.get_center()
 	var h := 466 if dialog == "join" else 210
-	_box(Rect2(m-Vector2(171,h/2)*u,Vector2(342,h)*u),colors.surface,18*u,colors.border)
+	u = _scale_for(390,h+48)
+	var flat := _scale_for(688,298)
+	if dialog == "join" and flat > u*1.1:
+		u = flat
+		_box(Rect2(m-Vector2(320,125)*u,Vector2(640,250)*u),colors.surface,18*u,colors.border)
+		_join(m+Vector2(-160,0)*u,m+Vector2(165,0)*u,[-88,-36,86,28])
+		u = table_u
+		return
+	_box(Rect2(m-Vector2(171,h/2.0)*u,Vector2(342,h)*u),colors.surface,18*u,colors.border)
 	if dialog == "join":
-		_text(m-Vector2(0,196*u),"Table code",23*u,colors.text,310*u,true)
-		_text(m-Vector2(0,142*u),code.rpad(6,"·"),36*u,colors.accent,306*u,true)
-		for i in 12:
-			var key: String = str(i+1) if i<9 else ["Clear","0","Delete"][i-9]
-			_button(key,key,m+Vector2((i%3-1)*103,i/3*57-81)*u,94*u,49*u)
-		_button("cancel","Cancel",m+Vector2(-79,153)*u,142*u,49*u)
-		_button("go","Join",m+Vector2(79,153)*u,142*u,49*u,code.length()==6)
-		var message := net.notice if net.pending in ["","poll"] else "Connecting…"
-		_text(m+Vector2(0,202)*u,message,15*u,colors.danger,310*u)
+		_join(m,m+Vector2(0,4.5)*u,[-196,-142,153,202])
 	elif dialog == "resign":
 		_text(m-Vector2(0,41*u),"Resign this game?",24*u,colors.text,302*u,true)
 		_button("cancel","Play on",m+Vector2(-79,40)*u,142*u,49*u,true)
@@ -662,7 +720,21 @@ func _modal() -> void:
 			var pos := m+Vector2((i-1.5)*76,-7)*u
 			_button(p,"",pos,72*u,72*u)
 			_piece(p if net.view.seat == 1 else p.to_upper(),pos,70*u)
-		_button("cancel","Cancel",m+Vector2(0,65)*u,152*u,42*u)
+		_button("cancel","Cancel",m+Vector2(0,65)*u,152*u,44*u)
+	u = table_u
+
+## The code window's contents: the title, code, buttons and message centred on text.x at text.y plus
+## the offsets in y (in u), and the keypad centred on keys.
+func _join(text: Vector2, keys: Vector2, y: Array) -> void:
+	_text(text+Vector2(0,y[0]*u),"Table code",23*u,colors.text,310*u,true)
+	_text(text+Vector2(0,y[1]*u),code.rpad(6,"·"),36*u,colors.accent,306*u,true)
+	for i in 12:
+		var key: String = str(i+1) if i<9 else ["Clear","0","Delete"][i-9]
+		_button(key,key,keys+Vector2((i%3-1)*103,(i/3-1.5)*57)*u,94*u,49*u)
+	_button("cancel","Cancel",text+Vector2(-79,y[2])*u,142*u,49*u)
+	_button("go","Join",text+Vector2(79,y[2])*u,142*u,49*u,code.length()==6)
+	var message := net.notice if net.pending in ["","poll"] else "Connecting…"
+	_text(text+Vector2(0,y[3]*u),message,15*u,colors.danger,310*u)
 
 func _action(id: String) -> void:
 	net.notice = ""

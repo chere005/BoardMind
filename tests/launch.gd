@@ -25,6 +25,7 @@ func _initialize() -> void:
 	while _server.listen(port, "127.0.0.1") != OK:
 		port += 1
 	_answer = func(_r: Dictionary) -> Array: return [200, "{}"]
+	await process_frame  # a size set before the first frame is lost (the window starts at 64 x 64)
 	await _wakes()
 	for size in [Vector2i(393, 852), Vector2i(1280, 800)]:
 		root.size = size
@@ -33,6 +34,9 @@ func _initialize() -> void:
 		await _website(size, port)
 		await _ways_out(size, port)
 		await _move_list(size, port)
+	for size in [Vector2i(393, 852), Vector2i(852, 393), Vector2i(768, 1024), Vector2i(1280, 800), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1024, 600), Vector2i(340, 500)]:
+		root.size = size
+		await _screen_fit(size)
 	_server.stop()
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
@@ -488,5 +492,46 @@ func _move_list(size: Vector2i, port: int) -> void:
 	await _frames()
 	_check(where + "with the list closed Escape leaves the table", _lobby(app))
 	net.leave()
+	await _close(app)
+	DirAccess.remove_absolute(_seat)
+
+# Every screen uses the window it gets: a table's board fills most of the short side (beside its controls
+# in a wide window, above them in a tall one), nothing is drawn or tappable outside the window, the
+# controls never cover the board, and buttons keep a touch size wherever the window allows it.
+func _screen_fit(size: Vector2i) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	DirAccess.remove_absolute(_seat)
+	var app := await _open()
+	var roomy := size.x >= 390 and size.y >= 390  # 340 x 500 is the smallest desktop window: it only has to fit
+	var screens := {"the lobby": {}, "the code window": {}}
+	for game in ["chess", "backgammon", "mancala"]:
+		screens["the %s table" % game] = JSON.parse_string(_table(game))
+	screens["the resign question"] = screens["the chess table"]
+	screens["the promotion window"] = screens["the chess table"]
+	for label: String in screens:
+		app.net.view = screens[label]
+		app.dialog = {"the code window": "join", "the resign question": "resign", "the promotion window": "promotee7e8"}.get(label, "")
+		app.queue_redraw()
+		await _frames()
+		var inside := true
+		var small := INF
+		var clear := true
+		for id: String in app.hits:
+			var r: Rect2 = app.hits[id]
+			inside = inside and app.area.grow(0.5).encloses(r)
+			if id.begins_with("point") or id.begins_with("pit") or id.contains("-"):
+				continue  # the board's own points and pits scale with the board
+			small = minf(small, minf(r.size.x, r.size.y))
+			if app.dialog == "" and not app.net.view.is_empty() and r.intersects(app.board.grow(-1)):
+				clear = false
+		_check(where + "%s is drawn inside the window" % label, app.area.grow(0.5).encloses(app.extent) and inside)
+		_check(where + "%s keeps touch-size buttons (%.0f px)" % [label, small], small >= (44.0 if roomy else 32.0))
+		if app.dialog == "" and not app.net.view.is_empty():
+			var short := minf(app.area.size.x, app.area.size.y)
+			_check(where + "%s's board fills the short side (%.0f%%)" % [label, 100 * app.board.size.x / short], app.board.size.x >= short * (0.8 if roomy else 0.65))
+			_check(where + "%s's controls stay off the board" % label, clear and app.area.encloses(app.board))
+			_check(where + "%s sets its controls beside the board only in a wide window" % label, app.wide == (size.x > size.y * 1.2))
+	app.net.view = {}
+	app.dialog = ""
 	await _close(app)
 	DirAccess.remove_absolute(_seat)
