@@ -1,5 +1,7 @@
 #!/bin/bash
-# Build, verify and publish BoardMind.
+# Build, verify and publish BoardMind: web, Mac (arm64, Intel), Windows (zip + setup.exe), a signed SHA256SUMS.txt, iPhone.
+# Needs makensis (brew install makensis) for the Windows setup and the update signing key
+# (default ~/.mindgames/update-key.pem or $MIND_UPDATE_KEY; README: Install and updates).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -9,6 +11,8 @@ profile=${NOTARY_PROFILE:-DisplayMind}  # notarytool keychain profile, shared by
 host=ssh.nyc1.nearlyfreespeech.net
 url=https://seancheren.com/boardmind
 app=build/mac/BoardMind.app
+updatekey=${MIND_UPDATE_KEY:-$HOME/.mindgames/update-key.pem}  # private, outside every repo; signs SHA256SUMS.txt
+updatepub=data/update-key.pub.pem  # its public half, committed, built into the app
 version=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' project.godot)
 
 [ "$(git branch --show-current)" = main ] || { echo "release from main" >&2; exit 1; }
@@ -17,6 +21,20 @@ if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
   echo "$version is already tagged: bump config/version" >&2; exit 1
 fi
 
+command -v makensis >/dev/null || { echo "makensis is missing: brew install makensis" >&2; exit 1; }
+if [ ! -f "$updatekey" ]; then
+  cat >&2 <<EOF
+No update signing key at $updatekey. Create it once (keep it off every repo and cloud folder, back it up):
+  mkdir -p "$(dirname "$updatekey")" && chmod 700 "$(dirname "$updatekey")"
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$updatekey" && chmod 600 "$updatekey"
+  openssl pkey -in "$updatekey" -pubout -out $updatepub
+Commit $updatepub on main (and ship it in every app that updates itself), then run this again.
+EOF
+  exit 1
+fi
+[ -f "$updatepub" ] && [ "$(openssl pkey -in "$updatekey" -pubout 2>/dev/null)" = "$(cat "$updatepub")" ] || {
+  echo "$updatepub is missing or is not the public half of $updatekey: openssl pkey -in \"$updatekey\" -pubout -out $updatepub, commit it, run again" >&2; exit 1
+}
 echo "== test"
 php -l server/api.php
 php -l server/chess.php
@@ -26,6 +44,7 @@ php -l server/mancala.php
 "$godot" --headless --path . --import >/dev/null
 export GODOT="$godot"
 tools/test.sh
+"$godot" --headless --path . -s tests/update.gd
 
 echo "== export $version"
 # .gdignore stops Godot importing its own output.
@@ -77,7 +96,14 @@ for arch in arm64 x86_64; do
 done
 cp build/web/COPYRIGHT.txt build/windows/
 (cd build/windows && zip -q "$dest/web/downloads/BoardMind-$version-windows-x64.zip" BoardMind.exe COPYRIGHT.txt)
-(cd "$dl" && shasum -a 256 *.zip > SHA256SUMS.txt)
+# Windows: per-user setup (the in-app updater runs it with /S /UPDATE); the bare-exe zip stays for compatibility.
+makensis -V2 -DAPP_NAME=BoardMind -DAPP_VERSION="$version" -DSRC_DIR="$PWD/build/windows" \
+  -DOUT_FILE="$PWD/$dl/BoardMind-$version-windows-x64-setup.exe" tools/windows/installer.nsi
+test -s "$dl/BoardMind-$version-windows-x64-setup.exe"
+# The apps verify this signature with the key built into them before they trust any download.
+(cd "$dl" && shasum -a 256 *.zip *-setup.exe > SHA256SUMS.txt \
+  && openssl dgst -sha256 -sign "$updatekey" -out SHA256SUMS.txt.sig SHA256SUMS.txt)
+openssl dgst -sha256 -verify "$updatepub" -signature "$dl/SHA256SUMS.txt.sig" "$dl/SHA256SUMS.txt" > /dev/null
 # release.json mimics a GitHub release (what the installers page reads).
 python3 -I - "$dl" "$version" "$url/downloads" <<'PY'
 import json, pathlib, sys, time
@@ -115,7 +141,7 @@ chmod 755 "$stage"
 test ! -e "$previous"
 if [ -e "$live" ]; then
   test -d "$live" && test ! -L "$live"
-  for archive in "$live"/downloads/*.zip; do
+  for archive in "$live"/downloads/*.zip "$live"/downloads/*-setup.exe; do
     test -f "$archive" || continue
     test ! -e "$stage/downloads/${archive##*/}"
     cp -p "$archive" "$stage/downloads/"
