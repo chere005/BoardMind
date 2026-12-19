@@ -110,7 +110,7 @@ jobs:
 
       - name: Headless boot (--headless --quit-after)
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           home=$(mktemp -d)
           HOME=$home XDG_DATA_HOME=$home/.local/share timeout 60 "$BIN" --headless --audio-driver Dummy --quit-after 600 > headless.log 2>&1
           code=$?
@@ -121,7 +121,7 @@ jobs:
 
       - name: Run 20 s under Xvfb (Mesa llvmpipe) and screenshot
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
           Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > xvfb.log 2>&1 &
           sleep 2
@@ -136,7 +136,7 @@ jobs:
           import -display :99 -window root shot.png || true
           colors=$(identify -format %k shot.png 2>/dev/null || echo 0)
           [ "$alive" = 0 ] || { kill "$pid"; sleep 2; kill -9 "$pid" 2>/dev/null || true; }
-          wait "$pid"; code=$?
+          code=0; wait "$pid" || code=$?
           echo "::group::app stdout/stderr"; cat app.log; echo "::endgroup::"
           echo "alive after 20 s: $alive; exit code $code; visible windows: $windows; screenshot colours: $colors"
           echo "LINUX-SMOKE-PNG-BEGIN $ARCH"; base64 -w 0 shot.png || true; echo; echo "LINUX-SMOKE-PNG-END"
