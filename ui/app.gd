@@ -44,6 +44,7 @@ var _moves_drag := -1.0  # pointer y while dragging the list, -1 = not dragging
 var _moves_rows := 0  # rows the open list last drew; a new row keeps an older view in place
 var status_end := 0.0  # where the status row's last drawn part ends (tests read it)
 var _moves_view := Control.new()  # clips the scrolling list; input stays with the app
+var _wakes := 0  # the latest _wake(); an older wake's timer must not end a newer one early
 var _boot_bg: Color = ProjectSettings.get_setting("application/boot_splash/bg_color")  # what this launch started with
 
 func _ready() -> void:
@@ -83,8 +84,13 @@ func _notification(what: int) -> void:
 ## Draws every frame briefly, then only on change (low_processor_mode).
 ## Without it launch/resume can sit on black until first touch (iOS keeps the launch screen up).
 func _wake() -> void:
+	_wakes += 1
 	OS.low_processor_usage_mode = false
-	get_tree().create_timer(1.5).timeout.connect(func() -> void: OS.low_processor_usage_mode = true)
+	get_tree().create_timer(1.5).timeout.connect(_settle.bind(_wakes))  # a method: dropped if the app is freed
+
+func _settle(wake: int) -> void:
+	if wake == _wakes:
+		OS.low_processor_usage_mode = true
 
 ## Writes start_path (boot settings); keeps the old window rect while fullscreen/minimised.
 func _remember() -> void:

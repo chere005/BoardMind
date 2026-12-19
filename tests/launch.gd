@@ -25,6 +25,7 @@ func _initialize() -> void:
 	while _server.listen(port, "127.0.0.1") != OK:
 		port += 1
 	_answer = func(_r: Dictionary) -> Array: return [200, "{}"]
+	await _wakes()
 	for size in [Vector2i(393, 852), Vector2i(1280, 800)]:
 		root.size = size
 		await _seat_file(size)
@@ -155,6 +156,25 @@ func _close(app: Control) -> void:
 
 func _lobby(app: Control) -> bool:
 	return app.net.view.is_empty() and app.dialog == "" and app.hits.has("chess") and app.hits.has("backgammon") and app.hits.has("mancala")
+
+# low_processor_mode draws only on change; iOS shows its launch screen over the first frames, so without
+# a wake the app sat on the launch screen (or black) until the first touch (BoardMind 0.4.0 on iPhone).
+func _wakes() -> void:
+	DirAccess.remove_absolute(_seat)
+	var app := await _open()
+	_check("at launch the app draws every frame", not OS.low_processor_usage_mode)
+	await create_timer(1.0).timeout
+	app.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await create_timer(0.8).timeout
+	_check("a resume during the launch wake keeps drawing every frame past the first wake's end", not OS.low_processor_usage_mode)
+	await create_timer(1.0).timeout
+	_check("then it draws only on change", OS.low_processor_usage_mode)
+	app.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	_check("focus wakes it again", not OS.low_processor_usage_mode)
+	await create_timer(1.7).timeout
+	_check("and it settles again", OS.low_processor_usage_mode)
+	_check("and the app is on the lobby", _lobby(app))
+	await _close(app)
 
 func _seat_file(size: Vector2i) -> void:
 	var where := "at %dx%d: " % [size.x, size.y]

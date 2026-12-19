@@ -22,5 +22,7 @@ func _write(svg: String, name: String, side: int) -> void:
 	var image := Image.new()
 	var result := image.load_svg_from_string(svg, side / 1024.0)
 	assert(result == OK)
+	if name == "ios":
+		image.convert(Image.FORMAT_RGB8)  # App Store rejects an alpha channel in the 1024 icon
 	result = image.save_png("res://export/icons/%s.png" % name)
 	assert(result == OK)

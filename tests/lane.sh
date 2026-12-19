@@ -15,4 +15,16 @@ for f in downloads/release.json downloads/SHA256SUMS.txt downloads/SHA256SUMS.tx
   check "the publish check compares $f, cache-busted" "grep -E '^for f in .*$f' $lane | grep -q . && grep -q 'fresh \"\$url/\$f\"' $lane"
 done
 check "data/update-key.pub.pem is an RSA public key" "openssl pkey -pubin -in data/update-key.pub.pem -noout 2>/dev/null"
+# The iPhone lane: Xcode's iOS SDK is all it needs; SPACE and DeviceSupport are not.
+ios=tools/ios.sh
+check "ios.sh parses" "bash -n $ios"
+check "ios.sh does not need iOS DeviceSupport" "! grep -v '^ *#' $ios | grep -q 'DeviceSupport'"
+check "ios.sh falls back to the ClaudeDev image" "grep -q 'Library/Developer/ClaudeDev' $ios"
+check "ios.sh clears simulator DerivedData out of the export dir" "grep -q \"! -name DerivedData -exec rm -rf\" $ios"
+check "ios.sh never launches the app" "! grep -qE 'devicectl device process|simctl launch' $ios"
+check "dtp.sh runs the iPhone lane without SPACE" "grep -q 'tools/ios.sh \"\$dest/ios\" ||' $lane && ! grep -q on_space $lane"
+check "no device id is committed" "! grep -rEq '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' tools tests/lane.sh"
+# App Store validation rejects any alpha channel in the iOS 1024 icon (PNG colour type 2 = RGB).
+check "export/icons/ios.png is 1024 px RGB with no alpha" "python3 -I -c 'import struct,sys; h=open(sys.argv[1],\"rb\").read(26); w,ht=struct.unpack(\">II\",h[16:24]); sys.exit(not (h[:8]==b\"\\x89PNG\\r\\n\\x1a\\n\" and w==ht==1024 and h[25]==2))' export/icons/ios.png"
+check "the iOS preset uses that icon" "grep -q 'icons/icon_1024x1024=\"res://export/icons/ios.png\"' export_presets.cfg"
 exit $fail

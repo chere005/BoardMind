@@ -1,22 +1,26 @@
 #!/bin/bash
 # iPhone lane: export iOS preset, theme-follow launch screen, build, install.
 # Usage: tools/ios.sh [build dir] [--patch-only]   (stops after export + patch; no mount needed with a dir)
-# Default dir is on the mounted SPACE build area.
+# Default dir: the SPACE build area if mounted, else the ClaudeDev image. Needs no iOS DeviceSupport.
+# BOARDMIND_PHONE (environment only, never committed) names the phone to install on; never launches.
 # Read both launch backgrounds from the same palette as the game.
 # Needs Godot 4.6 iOS template, Xcode, a signed-in Apple Development team.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 godot=${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}
-space=$HOME/Library/Developer/SpaceDevelopment
 bundle=com.seancheren.boardmind
 
 patch_only=0 args=()
 for a in "$@"; do if [ "$a" = --patch-only ]; then patch_only=1; else args+=("$a"); fi; done
-dir=${args[0]:-$space/BoardMind/ios}
-
-if [ -z "${args[0]:-}" ]; then
-  mount | grep -q " on $space (" || { echo "SPACE build area is not mounted" >&2; exit 1; }
+dir=${args[0]:-}
+if [ -z "$dir" ]; then
+  area=
+  for a in "$HOME/Library/Developer/SpaceDevelopment" "$HOME/Library/Developer/ClaudeDev"; do
+    if mount | grep -q " on $a (apfs"; then area=$a; break; fi
+  done
+  [ -n "$area" ] || { echo "no APFS build area: mount SPACE or the ClaudeDev image" >&2; exit 1; }
+  dir=$area/BoardMind/ios
 fi
 
 echo "== export"
@@ -56,7 +60,10 @@ PY
 if [ "$patch_only" = 1 ]; then echo "patched $dir"; exit 0; fi
 
 echo "== build"
-test -d "$HOME/Library/Developer/Xcode/iOS DeviceSupport/" || { echo "iOS DeviceSupport (SPACE) is not mounted" >&2; exit 1; }
+xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || { echo "Xcode iOS SDK missing: install Xcode and its iOS platform" >&2; exit 1; }
+# Godot's project.pbxproj adds -L/-F for every folder under the export dir, so a simulator DerivedData
+# here breaks the device link (undefined Swift concurrency symbols). Keep only the device one.
+find "$dir" -mindepth 1 -maxdepth 1 -name 'DerivedData*' ! -name DerivedData -exec rm -rf {} +
 xcodebuild -project "$dir/BoardMind.xcodeproj" -scheme BoardMind -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$dir/DerivedData" \
   CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM=TEAMID0000 -allowProvisioningUpdates build > "$dir/build.log" 2>&1
@@ -65,6 +72,8 @@ test -d "$app"
 
 echo "== install"
 if [ -n "${BOARDMIND_PHONE:-}" ]; then
-  xcrun devicectl device install app --device "$BOARDMIND_PHONE" --timeout 100 "$app" >/dev/null
+  # Installs work on a locked phone; retry once for a phone that is slow to answer.
+  xcrun devicectl device install app --device "$BOARDMIND_PHONE" --timeout 100 "$app" >/dev/null \
+    || xcrun devicectl device install app --device "$BOARDMIND_PHONE" --timeout 100 "$app" >/dev/null
   xcrun devicectl device info apps --device "$BOARDMIND_PHONE" --timeout 30 --bundle-id "$bundle" | grep -F "$bundle"
 fi

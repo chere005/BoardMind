@@ -50,9 +50,7 @@ echo "== export $version"
 # .gdignore stops Godot importing its own output.
 # SPACE build area, else the ClaudeDev image on Big Music.
 space=$HOME/Library/Developer/SpaceDevelopment
-on_space=1
 if ! mount | grep -q " on $space (apfs"; then
-  on_space=0
   space=$HOME/Library/Developer/ClaudeDev
   mount | grep -q " on $space (apfs" || { echo "no APFS build area: mount SPACE or the ClaudeDev image" >&2; exit 1; }
 fi
@@ -182,5 +180,10 @@ git push --atomic origin main "$version"
 echo "Released $version: $url/"
 
 echo "== iPhone"
-# Device builds need iOS DeviceSupport, which lives on SPACE.
-if [ "$on_space" = 1 ]; then tools/ios.sh "$dest/ios"; else echo "skipped: SPACE is not mounted"; fi
+# Needs only Xcode's iOS SDK (no DeviceSupport); installs on BOARDMIND_PHONE from the environment.
+# The release is already out: a failed iPhone build is reported, not fatal.
+if xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+  tools/ios.sh "$dest/ios" || echo "iPhone build failed: see export.log and build.log in $dest/ios" >&2
+else
+  echo "skipped: Xcode iOS SDK missing"
+fi
