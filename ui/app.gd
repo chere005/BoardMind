@@ -58,6 +58,7 @@ func _ready() -> void:
 	_theme()
 	add_child(net)
 	net.changed.connect(_refresh)
+	$Updater.quit_requested.connect(_quit_for_update)
 	if OS.has_feature("web"):
 		var invite := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('room') || ''"))
 		if invite.length() == 6 and invite.is_valid_int():
@@ -147,9 +148,12 @@ func set_theme_mode(dark: bool) -> void:
 		colors[key] = Color(roles[key]["dark" if dark else "light"])
 	if colors.background != _boot_bg:
 		_remember()
+	$Updater.refresh()
 	queue_redraw()
 
 func _refresh() -> void:
+	$Updater.table_open = not net.view.is_empty()  # the update bar waits for the lobby
+	$Updater.refresh()
 	var version := int(net.view.get("version",-1))
 	if version != _version:
 		_version = version
@@ -775,3 +779,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_action("Delete")
 		elif event.unicode in range(48,58):
 			_action(char(event.unicode))
+
+## The verified update is about to run its installer: remember the window, then leave (a table stays seated in seat.cfg).
+func _quit_for_update() -> void:
+	_remember()
+	get_tree().quit()
