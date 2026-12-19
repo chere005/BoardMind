@@ -12,12 +12,13 @@ desktop = f"""[Desktop Entry]
 Type=Application
 Name={app}
 Comment=Chess, Backgammon and Mancala
-Exec=@DIR@/{app}
+Exec="@DIR@/{app}"
 Icon=@DIR@/{app}.png
 Terminal=false
 Categories=Game;BoardGame;
 """
 readme = (f"{app} {version} for Linux ({arch}). Run ./{app} from this folder; for an app-menu entry run here: "
+          f"mkdir -p ~/.local/share/applications && "
           f"sed \"s|@DIR@|$PWD|g\" {app}.desktop > ~/.local/share/applications/{app}.desktop\n")
 files = [
     (app, pathlib.Path(binary).read_bytes(), 0o755),

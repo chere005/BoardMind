@@ -29,6 +29,7 @@ pk=$(mktemp -d)
 printf '\177ELF fake' > "$pk/bin" && printf 'notices' > "$pk/COPYRIGHT.txt"
 check "linux-package.py makes the updater's layout" "python3 -I tools/linux-package.py BoardMind 9.9.0 arm64 $pk/bin export/icons/linux-256.png $pk/COPYRIGHT.txt $pk >/dev/null && [ \"\$(tar -tzf $pk/BoardMind-9.9.0-linux-arm64.tar.gz | sort | tr '\\n' ' ')\" = 'BoardMind/ BoardMind/BoardMind BoardMind/BoardMind.desktop BoardMind/BoardMind.png BoardMind/COPYRIGHT.txt BoardMind/README.txt ' ]"
 check "the Linux binary is executable, owned by root, no macOS metadata" "tar -tvzf $pk/BoardMind-9.9.0-linux-arm64.tar.gz | grep -E ' BoardMind/BoardMind\$' | grep -q '^-rwxr-xr-x  *0 root  *root' && ! tar -tzf $pk/BoardMind-9.9.0-linux-arm64.tar.gz | grep -q '\\._'"
+check "the .desktop Exec survives a folder with a space; the README makes the applications folder" "tar -xzf $pk/BoardMind-9.9.0-linux-arm64.tar.gz -C $pk && sed 's|@DIR@|/home/a b/BoardMind|g' $pk/BoardMind/BoardMind.desktop | grep -qx 'Exec=\"/home/a b/BoardMind/BoardMind\"' && grep -q 'mkdir -p ~/.local/share/applications && sed' $pk/BoardMind/README.txt"
 check "linux-package.py refuses a non-ELF binary" "! python3 -I tools/linux-package.py BoardMind 9.9.0 x86_64 $pk/COPYRIGHT.txt export/icons/linux-256.png $pk/COPYRIGHT.txt $pk 2>/dev/null"
 rm -rf "$pk"
 check "data/update-key.pub.pem is an RSA public key" "openssl pkey -pubin -in data/update-key.pub.pem -noout 2>/dev/null"
