@@ -41,6 +41,8 @@ var moves_scroll := 0.0  # how far the list is scrolled up from the newest move,
 var moves_rect := Rect2()
 var _moves_max := 0.0
 var _moves_drag := -1.0  # pointer y while dragging the list, -1 = not dragging
+var _moves_rows := 0  # rows the open list last drew; a new row keeps an older view in place
+var status_end := 0.0  # where the status row's last drawn part ends (tests read it)
 var _moves_view := Control.new()  # clips the scrolling list; input stays with the app
 var _boot_bg: Color = ProjectSettings.get_setting("application/boot_splash/bg_color")  # what this launch started with
 
@@ -327,7 +329,7 @@ func _table(v: Dictionary) -> void:
 	# status row: whose move (or the result), and the moves dropdown for chess
 	var row := top-28*u
 	var end := right
-	if chess:
+	if chess and v.ready:
 		end = _moves_pill(v,Vector2(right,row)).position.x-12*u
 	_status(v,Vector2(left,row),end-left)
 	match game:
@@ -422,17 +424,21 @@ func _status(v: Dictionary, at: Vector2, width: float) -> void:
 	if st.check:
 		need += 10*u+_measure("Check",12*u,true)+16*u
 	var room := at.x+width-x
-	if need > room:
-		px *= room/need
+	var f := minf(1.0,room/need)  # everything on the row shrinks together, the badge too
+	if f < 1.0:
+		px = floorf(px*f)  # whole pixel sizes, rounded down so the row never ends up wider than the room
 	x += _text(Vector2(x,at.y),st.head,px,st.ink,room,true,-1)
 	if st.detail != "":
-		x += 6*u*px/(17*u)
+		x += 6*u*f
 		x += _text(Vector2(x,at.y),st.detail,px,st.detail_ink,at.x+width-x,false,-1)
 	if st.check:
-		var w := _measure("Check",12*u,true)+16*u
-		var r := Rect2(Vector2(x+10*u,at.y-11*u),Vector2(w,22*u))
-		_box(r,Color(colors.danger,0.13),11*u,Color(colors.danger,0.55))
-		_text(r.get_center(),"Check",12*u,colors.danger,w,true)
+		var badge := floorf(12*u*f) if f < 1.0 else 12*u
+		var w := _measure("Check",badge,true)+16*u*f
+		var r := Rect2(Vector2(x+10*u*f,at.y-11*u*f),Vector2(w,22*u*f))
+		_box(r,Color(colors.danger,0.13),11*u*f,Color(colors.danger,0.55))
+		_text(r.get_center(),"Check",badge,colors.danger,w,true)
+		x = r.end.x
+	status_end = x
 
 ## Every move of the game as rows: [number, white, black, white ply, black ply]; a move the website did not
 ## send (an older one) is "…", a move not made yet "".
@@ -462,7 +468,7 @@ func _moves_pill(v: Dictionary, anchor: Vector2) -> Rect2:
 	return _pill("moves",parts,anchor,1,2 if _moves_shown() else 1,_moves_shown())
 
 func _moves_shown() -> bool:
-	return moves_open and dialog == "" and net.view.get("game","") == "chess"
+	return moves_open and dialog == "" and net.view.get("game","") == "chess" and net.view.get("ready",false)
 
 func _close_moves() -> void:
 	moves_open = false
@@ -479,6 +485,9 @@ func _moves_panel(v: Dictionary) -> void:
 	var view_h := row_h*clampi(rows,1,most)
 	moves_rect = Rect2(Vector2(right-w,anchor.end.y),Vector2(w,view_h+2*MOVE_PAD*u))
 	_moves_max = maxf(0.0,rows*row_h-view_h)
+	if moves_scroll > 0 and _moves_rows > 0 and rows > _moves_rows:
+		moves_scroll += (rows-_moves_rows)*row_h  # scrolled back: the rows in view stay put
+	_moves_rows = rows
 	moves_scroll = clampf(moves_scroll,0.0,_moves_max)
 	var card := StyleBoxFlat.new()
 	card.bg_color = colors.surface
@@ -563,6 +572,20 @@ func _moves_input(event: InputEvent) -> bool:
 		return true
 	return false
 
+## Keys while the move list is open: arrows a move pair, Page Up/Down a screenful, Home the first move,
+## End the newest. Returns true when the key scrolled the list.
+func _moves_key(key: Key) -> bool:
+	var page := maxf(MOVE_ROW*u,_moves_view.size.y-MOVE_ROW*u)
+	match key:
+		KEY_UP: _scroll_moves(MOVE_ROW*u)
+		KEY_DOWN: _scroll_moves(-MOVE_ROW*u)
+		KEY_PAGEUP: _scroll_moves(page)
+		KEY_PAGEDOWN: _scroll_moves(-page)
+		KEY_HOME: _scroll_moves(_moves_max)
+		KEY_END: _scroll_moves(-_moves_max)
+		_: return false
+	return true
+
 func _square_ink(fill: Color) -> Color:
 	# Check and move highlights change the background behind coordinates and targets.
 	return colors.dot if fill.srgb_to_linear().get_luminance() > 0.18 else colors.light
@@ -643,6 +666,7 @@ func _action(id: String) -> void:
 		"moves":
 			moves_open = not moves_open
 			moves_scroll = 0.0  # opens on the newest move
+			_moves_rows = 0
 			picked = -1
 		"join":
 			code = ""
@@ -740,6 +764,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_action("cancel")
 		elif not net.view.is_empty():
 			_action("leave")
+	elif _moves_shown() and _moves_key(event.keycode):
+		return
 	elif net.pending not in ["","poll"]:
 		return
 	elif dialog == "join":
