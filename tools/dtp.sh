@@ -29,8 +29,14 @@ tools/test.sh
 
 echo "== export $version"
 # .gdignore stops Godot importing its own output.
+# SPACE build area, else the ClaudeDev image on Big Music.
 space=$HOME/Library/Developer/SpaceDevelopment
-mount | grep -q " on $space (apfs" || exit 1
+on_space=1
+if ! mount | grep -q " on $space (apfs"; then
+  on_space=0
+  space=$HOME/Library/Developer/ClaudeDev
+  mount | grep -q " on $space (apfs" || { echo "no APFS build area: mount SPACE or the ClaudeDev image" >&2; exit 1; }
+fi
 dest="$space/BoardMind/$version"
 mkdir -p "$dest"
 if [ ! -e build ] && [ ! -L build ]; then ln -s "$dest" build; fi
@@ -147,4 +153,5 @@ git push --atomic origin main "$version"
 echo "Released $version: $url/"
 
 echo "== iPhone"
-tools/ios.sh "$dest/ios"
+# Device builds need iOS DeviceSupport, which lives on SPACE.
+if [ "$on_space" = 1 ]; then tools/ios.sh "$dest/ios"; else echo "skipped: SPACE is not mounted"; fi
