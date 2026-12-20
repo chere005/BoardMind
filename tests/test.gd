@@ -41,6 +41,13 @@ func run() -> void:
 		for key in roles:
 			require(app.colors[key] == Color(roles[key]["dark" if dark else "light"]),key)
 		var c: Dictionary = app.colors
+		require(_ui_contrast(c.border, c.background) >= 3, "border on background contrast")
+		require(_ui_contrast(c.border, c.surface) >= 3, "border on surface contrast")
+		require(_ui_contrast(c.border, c.key) >= 3, "border on key contrast")
+		require(_ui_contrast(c.border, c.key_down) >= 3, "border on key_down contrast")
+		require(_ui_contrast(c.text, c.key) >= 4.5, "text on key contrast")
+		require(_ui_contrast(c.text, c.key_down) >= 4.5, "text on key_down contrast")
+		require(_ui_contrast(c.button, c.accent) >= 4.5, "button on accent contrast")
 		for fill: Color in [c.light,c.dark,c.pick,c.alarm,c.light.lerp(c.last,0.62),c.dark.lerp(c.last,0.62)]:
 			var bg := fill.srgb_to_linear().get_luminance()
 			var fg: float = app._square_ink(fill).srgb_to_linear().get_luminance()
@@ -115,3 +122,8 @@ func run() -> void:
 		require(host.view.seat==1 and host.view.result=="" and host.view.solo,kind+" solo rematch")
 	print("BoardMind clients: ", "FAILED" if failed else "passed")
 	quit(1 if failed else 0)
+
+func _ui_contrast(a: Color, b: Color) -> float:
+	var x := a.srgb_to_linear().get_luminance()
+	var y := b.srgb_to_linear().get_luminance()
+	return (maxf(x,y) + 0.05) / (minf(x,y) + 0.05)

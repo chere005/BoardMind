@@ -11,8 +11,8 @@
       "dark": "#241935"
     },
     "border": {
-      "light": "#c9b6e4",
-      "dark": "#60477f"
+      "light": "#78569b",
+      "dark": "#b299db"
     },
     "text": {
       "light": "#2b173f",
@@ -27,20 +27,20 @@
       "dark": "#e2cbff"
     },
     "heading-2": {
-      "light": "#6038b8",
-      "dark": "#c4a5ff"
+      "light": "#5625ae",
+      "dark": "#d0b2ff"
     },
     "heading-3": {
       "light": "#80299c",
       "dark": "#e1a3ff"
     },
     "link": {
-      "light": "#6038b8",
-      "dark": "#c4a5ff"
+      "light": "#5625ae",
+      "dark": "#d0b2ff"
     },
     "accent": {
-      "light": "#6038b8",
-      "dark": "#c4a5ff"
+      "light": "#5625ae",
+      "dark": "#d0b2ff"
     },
     "code-text": {
       "light": "#2b173f",
@@ -115,7 +115,7 @@
       "dark": "#4d3478"
     },
     "wood_edge": {
-      "light": "#c4a5ff",
+      "light": "#d0b2ff",
       "dark": "#ae91eb"
     },
     "jade": {
@@ -177,8 +177,8 @@
       "dark": "#93caff"
     },
     "purple": {
-      "light": "#6038b8",
-      "dark": "#c4a5ff"
+      "light": "#5625ae",
+      "dark": "#d0b2ff"
     }
   },
   "ink": {
@@ -211,8 +211,8 @@
       "dark": "#93caff"
     },
     "purple": {
-      "light": "#6038b8",
-      "dark": "#c4a5ff"
+      "light": "#5625ae",
+      "dark": "#d0b2ff"
     }
   }
 }

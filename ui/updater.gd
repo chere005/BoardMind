@@ -39,6 +39,9 @@ var _later := Button.new()
 var _styled := Color.TRANSPARENT
 
 func _ready() -> void:
+	theme = Theme.new()
+	theme.default_font = preload("res://fonts/body.ttf")
+	theme.set_font("font", "Button", preload("res://fonts/strong.ttf"))
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

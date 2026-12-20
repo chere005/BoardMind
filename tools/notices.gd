@@ -11,4 +11,5 @@ func _initialize() -> void:
 	var licenses := Engine.get_license_info()
 	for license: String in licenses:
 		print("\n== ", license, "\n", licenses[license])
+	print("\n== Source Sans 3\n", FileAccess.get_file_as_string("res://fonts/OFL.txt"))
 	quit()

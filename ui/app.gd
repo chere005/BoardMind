@@ -22,8 +22,9 @@ static var place_window := true
 var net := Session.new()
 var pieces := {}
 var colors := {}
-var font: Font = ThemeDB.fallback_font
-var bold: Font = ThemeDB.fallback_font
+var font: Font = preload("res://fonts/body.ttf")
+var heading: Font = preload("res://fonts/title.ttf")
+var bold: Font = preload("res://fonts/strong.ttf")
 var hits := {}
 var texts := PackedStringArray()  # every label drawn this frame (tests read it)
 var code := ""
@@ -57,8 +58,8 @@ var _wakes := 0  # the latest _wake(); an older wake's timer must not end a newe
 var _boot_bg: Color = ProjectSettings.get_setting("application/boot_splash/bg_color")  # what this launch started with
 
 func _ready() -> void:
+	mouse_exited.connect(func(): _hover_at(Vector2(-1,-1)))
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	_fonts()
 	_moves_view.clip_contents = true
 	_moves_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_moves_view.visible = false
@@ -131,26 +132,6 @@ func _fit_window(w: Window) -> void:
 	w.size = Vector2i(mini(w.size.x,room.x),mini(w.size.y,room.y))
 	w.move_to_center()
 
-## The platform's interface face in two real weights; the web has no system fonts, so it keeps
-## Godot's built-in face with a light embolden for the strong weight.
-func _fonts() -> void:
-	if OS.has_feature("web"):
-		var strong := FontVariation.new()
-		strong.base_font = ThemeDB.fallback_font
-		strong.variation_embolden = 0.3
-		font = ThemeDB.fallback_font
-		bold = strong
-		return
-	font = _system_font(400)
-	bold = _system_font(600)
-
-static func _system_font(weight: int) -> SystemFont:
-	var f := SystemFont.new()
-	f.font_names = PackedStringArray(["Segoe UI","Helvetica Neue","Roboto","sans-serif"])
-	f.font_weight = weight
-	f.fallbacks = [ThemeDB.fallback_font]
-	return f
-
 func _theme() -> void:
 	var dark := DisplayServer.is_dark_mode()
 	if OS.has_feature("web"):
@@ -187,7 +168,8 @@ func _refresh() -> void:
 func _box(r: Rect2, color: Color, radius: float, edge := Color.TRANSPARENT, canvas: CanvasItem = null) -> void:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
-	style.set_corner_radius_all(roundi(radius))
+	style.set_corner_radius_all(roundi(minf(radius,0.5*minf(r.size.x,r.size.y))))
+	style.corner_detail = clampi(ceili(radius/2),6,20)
 	style.set_border_width_all(1 if edge.a > 0 else 0)
 	style.border_color = edge
 	(canvas if canvas else self).draw_style_box(style,r)
@@ -200,8 +182,8 @@ func _reach(r: Rect2) -> void:
 
 ## One line of text centred on pos.y, shrunk to fit width; align -1 starts at pos.x, 0 centres, 1 ends there.
 ## Returns the width drawn.
-func _text(pos: Vector2, label: String, px: float, ink: Color, width: float, strong := false, align := 0, canvas: CanvasItem = null) -> float:
-	var face: Font = bold if strong else font
+func _text(pos: Vector2, label: String, px: float, ink: Color, width: float, strong := false, align := 0, canvas: CanvasItem = null, title := false) -> float:
+	var face: Font = heading if title else bold if strong else font
 	var n := maxi(1,roundi(px))
 	var w := face.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,n).x
 	if w > width:
@@ -219,12 +201,33 @@ func _text(pos: Vector2, label: String, px: float, ink: Color, width: float, str
 func _measure(label: String, px: float, strong := false) -> float:
 	return (bold if strong else font).get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,maxi(1,roundi(px))).x
 
+var _hover_id := ""
+
+func _hover_at(pos: Vector2) -> void:
+	var next := ""
+	for id in hits:
+		if hits[id].has_point(pos):
+			next = str(id)
+			break
+	if next != _hover_id:
+		_hover_id = next
+		queue_redraw()
+
+func _control(id: String, r: Rect2, radius: float, primary := false) -> void:
+	var over := id == _hover_id and (net.pending in ["","poll"] or id in ["stop","cancel","leave"])
+	var fill: Color = colors.accent if primary else colors.key_down if over else colors.key
+	if primary and over:
+		fill = fill.lerp(colors.text,0.14)
+	var depth := clampf(roundf(radius*0.18),1,4)
+	_box(Rect2(r.position+Vector2.DOWN*depth,r.size),Color(colors.frame,0.2),radius)
+	_box(r,fill,radius,Color.TRANSPARENT if primary else colors.accent if over else colors.border)
+
 func _button(id: String, label: String, center: Vector2, w: float, h: float, primary := false) -> void:
 	var r := Rect2(center-Vector2(w,h)/2,Vector2(w,h))
 	hits[id]=r
 	if primary:
 		lit.append(id)
-	_box(r,colors.accent if primary else colors.key, h*0.25,Color.TRANSPARENT if primary else colors.border)
+	_control(id,r,h*0.22,primary)
 	_text(center,label,h*0.35,colors.button if primary else colors.text,w*0.86,true)
 
 ## A small chevron: -1 points left, 1 down, 2 up.
@@ -326,7 +329,7 @@ func _lobby() -> void:
 	var games := mid+Vector2(cw/2+16,0)*u if wide else mid+Vector2(0,-46*u)  # the middle game card
 	var choices := mid-Vector2(cw/2+16,0)*u if wide else mid  # the left column's centre, or the screen's
 	var y: Array = [-130,-66,6,70,122] if wide else [-275,-211,143,209,260]  # title, mode, AI or join, resume, notice
-	_text(choices+Vector2(0,y[0]*u),"BoardMind",43*u,colors["heading-1"],(cw-2)*u,true)
+	_text(choices+Vector2(0,y[0]*u),"BoardMind",43*u,colors["heading-1"],(cw-2)*u,true,0,null,true)
 	_button("solo","Vs AI",choices+Vector2(-(cw/2-82),y[1])*u,(cw/2-8)*u,44*u,net.solo)
 	_button("friend","Two players",choices+Vector2(cw/2-82,y[1])*u,(cw/2-8)*u,44*u,not net.solo)
 	var art := Boards.new(self)
@@ -335,7 +338,7 @@ func _lobby() -> void:
 		var pos := games+Vector2(0,(i-1)*91)*u
 		var rect := Rect2(pos-Vector2(cw/2,40)*u,Vector2(cw,80)*u)
 		hits[game]=rect
-		_box(rect,colors.key,15*u,colors.border)
+		_control(game,rect,15*u)
 		var pt := pos-Vector2((cw/2-47)*u,0)
 		match i:
 			0: _piece("N",pt,67*u)
@@ -885,6 +888,8 @@ func _move(to: int) -> bool:
 	return false
 
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and drag < 0:
+		_hover_at(event.position)
 	if _moves_shown() and _moves_input(event):
 		return
 	var waiting: bool = net.pending not in ["","poll"]  # a request is out: only the ways out answer
