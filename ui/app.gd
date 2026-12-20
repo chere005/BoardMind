@@ -165,13 +165,17 @@ func _refresh() -> void:
 		_close_moves()
 	queue_redraw()
 
-func _box(r: Rect2, color: Color, radius: float, edge := Color.TRANSPARENT, canvas: CanvasItem = null) -> void:
+func _box(r: Rect2, color: Color, radius: float, edge := Color.TRANSPARENT, canvas: CanvasItem = null, lift := 0.0) -> void:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
 	style.set_corner_radius_all(roundi(minf(radius,0.5*minf(r.size.x,r.size.y))))
 	style.corner_detail = clampi(ceili(radius/2),6,20)
 	style.set_border_width_all(1 if edge.a > 0 else 0)
 	style.border_color = edge
+	if lift > 0:
+		style.shadow_color = Color(colors.frame, 0.13)
+		style.shadow_size = ceili(lift)
+		style.shadow_offset = Vector2.DOWN * lift * 0.45
 	(canvas if canvas else self).draw_style_box(style,r)
 	if not canvas:
 		_reach(r)
@@ -218,16 +222,14 @@ func _control(id: String, r: Rect2, radius: float, primary := false) -> void:
 	var fill: Color = colors.accent if primary else colors.key_down if over else colors.key
 	if primary and over:
 		fill = fill.lerp(colors.text,0.14)
-	var depth := clampf(roundf(radius*0.18),1,4)
-	_box(Rect2(r.position+Vector2.DOWN*depth,r.size),Color(colors.frame,0.2),radius)
-	_box(r,fill,radius,Color.TRANSPARENT if primary else colors.accent if over else colors.border)
+	_box(r,fill,radius,Color.TRANSPARENT,null,r.size.y*(0.13 if over else 0.09))
 
 func _button(id: String, label: String, center: Vector2, w: float, h: float, primary := false) -> void:
 	var r := Rect2(center-Vector2(w,h)/2,Vector2(w,h))
 	hits[id]=r
 	if primary:
 		lit.append(id)
-	_control(id,r,h*0.22,primary)
+	_control(id,r,h*0.5,primary)
 	_text(center,label,h*0.35,colors.button if primary else colors.text,w*0.86,true)
 
 ## A small chevron: -1 points left, 1 down, 2 up.
@@ -258,7 +260,7 @@ func _pill(id: String, parts: Array, anchor: Vector2, align: int, chevron := 0, 
 	if id != "":
 		hits[id] = r.grow_individual(4*u,7*u,4*u,7*u)
 	var fill: Color = colors["highlight-background"] if active else colors.key
-	_box(r,fill if filled else Color.TRANSPARENT,h/2,colors.accent if active else colors.border)
+	_box(r,fill if filled else Color.TRANSPARENT,h/2,colors.accent if active else Color.TRANSPARENT)
 	var x := r.position.x+13*u
 	if chevron == -1:
 		_chevron(Vector2(x+3*u,anchor.y),9*u,-1,colors.text)
@@ -330,15 +332,15 @@ func _lobby() -> void:
 	var choices := mid-Vector2(cw/2+16,0)*u if wide else mid  # the left column's centre, or the screen's
 	var y: Array = [-130,-66,6,70,122] if wide else [-275,-211,143,209,260]  # title, mode, AI or join, resume, notice
 	_text(choices+Vector2(0,y[0]*u),"BoardMind",43*u,colors["heading-1"],(cw-2)*u,true,0,null,true)
-	_button("solo","Vs AI",choices+Vector2(-(cw/2-82),y[1])*u,(cw/2-8)*u,44*u,net.solo)
-	_button("friend","Two players",choices+Vector2(cw/2-82,y[1])*u,(cw/2-8)*u,44*u,not net.solo)
+	_button("solo","Vs AI",choices+Vector2(-(cw/4+4),y[1])*u,(cw/2-8)*u,44*u,net.solo)
+	_button("friend","Two players",choices+Vector2(cw/4+4,y[1])*u,(cw/2-8)*u,44*u,not net.solo)
 	var art := Boards.new(self)
 	for i in 3:
 		var game: String = ["chess","backgammon","mancala"][i]
 		var pos := games+Vector2(0,(i-1)*91)*u
 		var rect := Rect2(pos-Vector2(cw/2,40)*u,Vector2(cw,80)*u)
 		hits[game]=rect
-		_control(game,rect,15*u)
+		_control(game,rect,25*u)
 		var pt := pos-Vector2((cw/2-47)*u,0)
 		match i:
 			0: _piece("N",pt,67*u)
@@ -346,7 +348,7 @@ func _lobby() -> void:
 				art._token(pt-Vector2(9,6)*u,21*u,false)
 				art._die(pt+Vector2(10,8)*u,34*u,5)
 			2: art._seeds(pt,27*u,6,true)
-		_text(pos+Vector2(14*u,0),game.capitalize(),23*u,colors.text,(cw-156)*u,true)
+		_text(pos+Vector2((94-cw/2)*u,0),game.capitalize(),23*u,colors.text,(cw-142)*u,true,-1)
 		_text(pos+Vector2((cw/2-25)*u,0),"›",33*u,colors.accent,22*u)
 	if net.solo:
 		for i in 3:  # the AI's strength: three buttons side by side, the chosen one filled
@@ -647,8 +649,7 @@ func _moves_panel(v: Dictionary) -> void:
 	var card := StyleBoxFlat.new()
 	card.bg_color = colors.surface
 	card.set_corner_radius_all(roundi(14*u))
-	card.set_border_width_all(1)
-	card.border_color = colors.border
+	card.set_border_width_all(0)
 	card.shadow_color = Color(0,0,0,0.22)
 	card.shadow_size = roundi(14*u)
 	card.shadow_offset = Vector2(0,4*u)
@@ -792,11 +793,11 @@ func _modal() -> void:
 	var flat := minf(area.size.x/688,area.size.y/298)  # the code window with the keypad beside the code
 	if dialog == "join" and flat > u*1.1:
 		u = flat
-		_box(Rect2(m-Vector2(320,125)*u,Vector2(640,250)*u),colors.surface,18*u,colors.border)
+		_box(Rect2(m-Vector2(320,125)*u,Vector2(640,250)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
 		_join(m+Vector2(-160,0)*u,m+Vector2(165,0)*u,[-88,-36,86,28])
 		u = table_u
 		return
-	_box(Rect2(m-Vector2(171,h/2.0)*u,Vector2(342,h)*u),colors.surface,18*u,colors.border)
+	_box(Rect2(m-Vector2(171,h/2.0)*u,Vector2(342,h)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
 	if dialog == "join":
 		_join(m,m+Vector2(0,4.5)*u,[-196,-142,153,202])
 	elif dialog == "resign":

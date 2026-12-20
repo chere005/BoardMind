@@ -318,9 +318,7 @@ func _restyle() -> void:
 	var ink := _color(&"text")
 	var bar := StyleBoxFlat.new()
 	bar.bg_color = _color(&"surface")
-	bar.border_color = _color(&"border")
-	bar.set_border_width_all(1)
-	bar.set_corner_radius_all(12)
+	bar.set_corner_radius_all(20)
 	bar.set_content_margin_all(8)
 	_bar.add_theme_stylebox_override("panel", bar)
 	_label.add_theme_color_override("font_color", ink)
@@ -331,8 +329,8 @@ func _restyle() -> void:
 		b.add_theme_color_override("font_disabled_color", _color(&"border"))
 		for state in ["normal", "hover", "pressed", "disabled"]:
 			var box := StyleBoxFlat.new()
-			box.bg_color = _color(&"key" if state == "normal" else &"border")
-			box.set_corner_radius_all(8)
+			box.bg_color = _color(&"key" if state == "normal" else &"key_down")
+			box.set_corner_radius_all(24)
 			b.add_theme_stylebox_override(state, box)
 
 func _place() -> void:

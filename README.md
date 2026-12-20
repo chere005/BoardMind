@@ -2,7 +2,7 @@
 
 Chess, Backgammon and Mancala for one or two players for iOS, macOS, Windows, Linux and [web](https://seancheren.com/boardmind/). No account or clock. Choose **Vs AI** to play alone or **Two players** to share a table. Both modes require an internet connection. Select a game to create a table as White. Share the six-digit code or tap it for a link. The second player joins as Black. Rematches swap colors.
 
-The interface uses Source Sans 3 Regular for body text, Medium for headings and Semibold for emphasis. Light and dark themes use violet outlines on secondary controls and solid fills for primary actions.
+The interface uses Source Sans 3 Regular for body text, Medium for headings and Semibold for emphasis. Both themes use softly shaded violet controls, brighter primary actions and rounded edges.
 
 **Chess** — Tap a piece and a destination or drag. Tap the king then its destination to castle. Pick a piece when promoting. The board marks check, the last move and legal destinations. The status line (above the board, or beside it in a wide window) says whose move it is, with a pawn in the colour to move, and shows the last move: tap it to open the whole game in numbered pairs, newest at the bottom; scroll it with the wheel, a drag, the arrow keys, Page Up/Down or Home/End, and tap it again, tap outside or press Escape to close it. Offer or accept a draw, resign with confirmation, or leave via Tables without resigning. Resume opens the most recent table. Reuse an earlier code from the original app or browser profile to return. A table expires after 48 hours without a change.
 
