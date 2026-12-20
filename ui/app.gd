@@ -398,7 +398,11 @@ func _table(v: Dictionary) -> void:
 	var s := minf(area.size.x-maxf(40,20+2*frame)*u,area.size.y-(above+below+64)*u)
 	# wide: the board as tall as the window, the rest in a column beside it, when that makes it clearly bigger
 	var side_u := _scale_for(640,360)  # a 280-wide board beside the 300-wide column, or 360 tall
-	var side := minf(area.size.y-(24+2*frame)*side_u,area.size.x-(24+20+300+2*frame)*side_u)
+	# Keep the full chess rail and a 300-point controls column on short landscape phones.
+	var compact := chess and area.size.x < area.size.y + 320 * side_u
+	var margins := (16 if compact else 24) * side_u
+	var gap := (14 if compact else 20) * side_u
+	var side := minf(area.size.y-(24+2*frame)*side_u,area.size.x-margins-gap-(300+2*frame)*side_u)
 	wide = side > s*1.1
 	var mid := area.get_center()
 	var bar: float  # the rows' centres
@@ -408,8 +412,7 @@ func _table(v: Dictionary) -> void:
 	if wide:
 		u = side_u
 		s = side
-		var gap := 20*u
-		var w := clampf(area.size.x-s-(24+2*frame)*u-gap,300*u,360*u)
+		var w := clampf(area.size.x-s-margins-2*frame*u-gap,300*u,360*u)
 		var x0 := mid.x-(s+2*frame*u+gap+w)/2
 		board = Rect2(Vector2(x0+frame*u,mid.y-s/2),Vector2.ONE*s)
 		column = Rect2(Vector2(board.end.x+frame*u+gap,board.position.y-frame*u),Vector2(w,s+2*frame*u))
