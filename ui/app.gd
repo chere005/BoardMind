@@ -21,6 +21,8 @@ static var place_window := true
 
 var net := Session.new()
 var pieces := {}
+var marquetry: Texture2D
+const RAIL := 17.0
 var colors := {}
 var font: Font = preload("res://fonts/body.ttf")
 var heading: Font = preload("res://fonts/title.ttf")
@@ -65,7 +67,6 @@ func _ready() -> void:
 	_moves_view.visible = false
 	_moves_view.draw.connect(_draw_moves)
 	add_child(_moves_view)
-	pieces = Pieces.make()
 	_theme()
 	add_child(net)
 	net.changed.connect(_refresh)
@@ -142,6 +143,9 @@ func set_theme_mode(dark: bool) -> void:
 	var roles: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://palette/palette.json")).roles
 	for key in roles:
 		colors[key] = Color(roles[key]["dark" if dark else "light"])
+	if pieces.is_empty():
+		pieces = Pieces.make(colors)
+		marquetry = _grain()
 	if colors.background != _boot_bg:
 		_remember()
 	$Updater.refresh()
@@ -273,7 +277,13 @@ func _pill(id: String, parts: Array, anchor: Vector2, align: int, chevron := 0, 
 
 func _piece(p: String, pos: Vector2, side: float) -> void:
 	var r := Rect2(pos-Vector2.ONE*side/2,Vector2.ONE*side)
-	draw_texture_rect(pieces[p],Rect2(r.position+Vector2(0,side*0.037),r.size),false,Color(0,0,0,0.24))
+	# A contact shadow at the foot and a short cast shadow to the right.
+	var foot := pos + Vector2(0.018,0.426)*side
+	draw_set_transform(foot,0,Vector2(1,0.22))
+	for i in 4:
+		draw_circle(Vector2.ZERO,side*(0.27+0.039*i),Color(colors.dot,0.115),true,-1,true)
+	draw_set_transform(Vector2.ZERO)
+	draw_texture_rect(pieces[p],Rect2(r.position+Vector2(0.018,0.029)*side,r.size),false,Color(colors.dot,0.28))
 	draw_texture_rect(pieces[p],r,false)
 
 func _draw() -> void:
@@ -381,11 +391,11 @@ func _table(v: Dictionary) -> void:
 	var chess := game == "chess"
 	var solo: bool = v.get("solo",false)
 	var info := _info(v,game)
-	var frame := 8.0 if chess else 0.0  # the chess frame sits outside the squares, in u
+	var frame := RAIL if chess else 0.0  # the chess frame sits outside the squares, in u
 	# tall: the bar and status above the board, the note and buttons below, all as wide as the board
 	var above := 99+frame
 	var below := (91 if info != "" else 67)+frame
-	var s := minf(area.size.x-40*u,area.size.y-(above+below+64)*u)
+	var s := minf(area.size.x-maxf(40,20+2*frame)*u,area.size.y-(above+below+64)*u)
 	# wide: the board as tall as the window, the rest in a column beside it, when that makes it clearly bigger
 	var side_u := _scale_for(640,360)  # a 280-wide board beside the 300-wide column, or 360 tall
 	var side := minf(area.size.y-(24+2*frame)*side_u,area.size.x-(24+20+300+2*frame)*side_u)
@@ -742,14 +752,40 @@ func _moves_key(key: Key) -> bool:
 		_: return false
 	return true
 
+# A single softly lit veneer for the whole board. Generate once at startup, never per frame.
+func _grain() -> Texture2D:
+	var grain := FastNoiseLite.new()
+	grain.seed = 816
+	grain.frequency = 0.039
+	grain.fractal_octaves = 3
+	var img := Image.create(384,384,false,Image.FORMAT_RGBA8)
+	for y in 384:
+		for x in 384:
+			var u0 := x / 383.0
+			var v0 := y / 383.0
+			var ribbon := grain.get_noise_2d(x*0.32, y*3.2+sin(x*0.018+y*0.01)*8.0)
+			var glow := 0.075 - 0.14*Vector2(u0,v0).distance_to(Vector2(0.32,0.17))
+			var light := glow + ribbon*0.064
+			var tone: Color = colors.inlay_gleam if light > 0 else colors.obsidian_line
+			img.set_pixel(x,y,Color(tone,absf(light)))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
 func _square_ink(fill: Color) -> Color:
 	# Check and move highlights change the background behind coordinates and targets.
 	return colors.dot if fill.srgb_to_linear().get_luminance() > 0.18 else colors.light
 
 func _board(v: Dictionary) -> void:
 	var s := board.size.x/8
-	_box(board.grow(8*u),colors.frame,11*u)
-	_box(board.grow(3*u),colors.frame,3*u,colors.brass)
+	var rail := RAIL*u
+	_box(board.grow(rail),colors.frame,12*u,Color(colors.brass,0.50),null,8*u)
+	_box(board.grow(1.5*u),colors.brass,2*u)
+	for x: float in [board.position.x-rail/2,board.end.x+rail/2]:
+		for y: float in [board.position.y-rail/2,board.end.y+rail/2]:
+			var c := Vector2(x,y)
+			var d := Vector2(3.1,0)*u
+			draw_colored_polygon(PackedVector2Array([c-d,c-d.orthogonal(),c+d,c+d.orthogonal()]),colors.brass)
+	var inks := []
 	var targets := []
 	if picked >= 0:
 		for key in v.legal:
@@ -768,14 +804,19 @@ func _board(v: Dictionary) -> void:
 		if v.check and p == ("K" if v.turn == 0 else "k"):
 			fill = colors.alarm
 		draw_rect(r.grow(0.35),fill)
-		var ink := _square_ink(fill)
+		inks.append(_square_ink(fill))
+	draw_texture_rect(marquetry,board,false)
+	for i in 64:
+		var r := _square(i)
+		var p: String = v.board[i]
+		var ink: Color = inks[i]
 		var k := i if v.seat == 0 else 63-i
 		if k%8 == 0:
-			_text(r.position+Vector2(0.09,0.12)*s,str(8-i/8),s*0.19,ink,s*0.18,true)
+			_text(Vector2(board.position.x-rail*0.53,r.get_center().y),str(8-i/8),12*u,colors.inlay_gleam,rail,true)
 		if k/8 == 7:
-			_text(r.end-Vector2(0.09,0.12)*s,"abcdefgh"[i%8],s*0.19,ink,s*0.18,true)
+			_text(Vector2(r.get_center().x,board.end.y+rail*0.49),"abcdefgh"[i%8],12*u,colors.inlay_gleam,rail,true)
 		if p != "." and not (dragging and drag == i):
-			_piece(p,r.get_center(),s*0.90)
+			_piece(p,r.get_center(),s*0.94)
 		if i in targets:
 			draw_circle(r.get_center(),s*(0.115 if p == "." else 0.44),ink,p == ".", -1.0 if p == "." else s*0.065,true)
 	if dragging and drag >= 0:

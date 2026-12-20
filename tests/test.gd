@@ -41,6 +41,8 @@ func run() -> void:
 		for key in roles:
 			require(app.colors[key] == Color(roles[key]["dark" if dark else "light"]),key)
 		var c: Dictionary = app.colors
+		require(_ui_contrast(c.inlay_gleam, c.frame) >= 4.5, "rank and file labels on rail")
+		require(_ui_contrast(c.light, c.dark) >= 3, "alternating chess squares")
 		require(_ui_contrast(c.border, c.background) >= 3, "border on background contrast")
 		require(_ui_contrast(c.border, c.surface) >= 3, "border on surface contrast")
 		require(_ui_contrast(c.border, c.key) >= 3, "border on key contrast")

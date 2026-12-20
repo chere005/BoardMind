@@ -63,16 +63,16 @@
       "dark": "#21113d"
     },
     "light": {
-      "light": "#eee3fc",
-      "dark": "#dfd1f5"
+      "light": "#f2e6fb",
+      "dark": "#e5d8f4"
     },
     "dark": {
-      "light": "#74529a",
-      "dark": "#654893"
+      "light": "#725092",
+      "dark": "#624581"
     },
     "frame": {
-      "light": "#342150",
-      "dark": "#342350"
+      "light": "#322140",
+      "dark": "#261934"
     },
     "brass": {
       "light": "#d8af6b",
@@ -145,6 +145,58 @@
     "key_down": {
       "light": "#e2d4fc",
       "dark": "#422f60"
+    },
+    "porcelain_line": {
+      "light": "#39233e",
+      "dark": "#39233e"
+    },
+    "porcelain_rim": {
+      "light": "#d5ac73",
+      "dark": "#d5ac73"
+    },
+    "porcelain_body": {
+      "light": "#fff2d5",
+      "dark": "#fff2d5"
+    },
+    "porcelain_high": {
+      "light": "#ffffff",
+      "dark": "#ffffff"
+    },
+    "porcelain_shade": {
+      "light": "#cdb084",
+      "dark": "#cdb084"
+    },
+    "obsidian_line": {
+      "light": "#110d20",
+      "dark": "#110d20"
+    },
+    "obsidian_rim": {
+      "light": "#76688d",
+      "dark": "#76688d"
+    },
+    "obsidian_body": {
+      "light": "#383047",
+      "dark": "#383047"
+    },
+    "obsidian_high": {
+      "light": "#807899",
+      "dark": "#807899"
+    },
+    "obsidian_shade": {
+      "light": "#151126",
+      "dark": "#151126"
+    },
+    "inlay_bronze": {
+      "light": "#784427",
+      "dark": "#784427"
+    },
+    "inlay_gold": {
+      "light": "#e6b76d",
+      "dark": "#e6b76d"
+    },
+    "inlay_gleam": {
+      "light": "#fff3cf",
+      "dark": "#fff3cf"
     }
   },
   "colors": {
