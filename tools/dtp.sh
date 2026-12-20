@@ -51,8 +51,8 @@ tools/test.sh
 echo "== export $version"
 # .gdignore stops Godot importing its own output.
 # Build area: the ClaudeDev image (Big Music CLAUDIO folder), attached as APFS.
-area=$HOME/Library/Developer/ClaudeDev
-mount | grep -q " on $area (apfs" || { echo "ClaudeDev build image is not mounted at $area" >&2; exit 1; }
+area=${MIND_BUILD_AREA:-$HOME/Library/Developer/ClaudeDev}
+mount | grep -q " on $area (apfs" || { echo "APFS build image is not mounted at $area" >&2; exit 1; }
 dest="$area/BoardMind/$version"
 mkdir -p "$dest"
 if [ ! -e build ] && [ ! -L build ]; then ln -s "$dest" build; fi

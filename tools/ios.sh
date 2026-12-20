@@ -15,8 +15,8 @@ patch_only=0 args=()
 for a in "$@"; do if [ "$a" = --patch-only ]; then patch_only=1; else args+=("$a"); fi; done
 dir=${args[0]:-}
 if [ -z "$dir" ]; then
-  area=$HOME/Library/Developer/ClaudeDev
-  mount | grep -q " on $area (apfs" || { echo "ClaudeDev build image is not mounted at $area" >&2; exit 1; }
+  area=${MIND_BUILD_AREA:-$HOME/Library/Developer/ClaudeDev}
+  mount | grep -q " on $area (apfs" || { echo "APFS build image is not mounted at $area" >&2; exit 1; }
   dir=$area/BoardMind/ios
 fi
 
