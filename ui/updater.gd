@@ -17,6 +17,7 @@ signal failed(message: String)
 signal quit_requested  ## the update is ready to take over: App saves and quits
 
 const INTERVAL := 6.0 * 3600.0
+const STEP := 900.0  ## timers stop while the computer sleeps, so every step asks the clock whether a check is due
 const ENV_FEED := "MIND_UPDATE_FEED"  ## test override of the feed URL (http://127.0.0.1 allowed then)
 
 var os_name := OS.get_name()
@@ -32,6 +33,7 @@ var message := ""
 var _loose := false  ## the feed came from the environment: plain http on loopback is accepted
 var _hidden := false  ## "Later": no bar until the next launch
 var _busy := false
+var _checked_at := Time.get_unix_time_from_system()  ## the last check, or the launch
 var _bar := PanelContainer.new()
 var _label := Label.new()
 var _install := Button.new()
@@ -68,17 +70,25 @@ func _ready() -> void:
 	wipe(cache_dir)  # what an earlier update left (a running setup is skipped, the next launch gets it)
 	if automatic:
 		var timer := Timer.new()
-		timer.wait_time = INTERVAL
-		timer.timeout.connect(check)
+		timer.wait_time = STEP
+		timer.timeout.connect(_step)
 		add_child(timer)
 		timer.start()
 		get_tree().create_timer(3.0).timeout.connect(check)
 
 ## Fetches the feed; returns the offer ({} = none) and shows the bar when there is one.
+func _step() -> void:
+	if due(Time.get_unix_time_from_system()):
+		check()
+
+func due(now: float) -> bool:
+	return absf(now - _checked_at) >= INTERVAL
+
 func check() -> Dictionary:
 	if _busy or not UpdateCheck.supported(os_name):
 		return {}
 	_busy = true
+	_checked_at = Time.get_unix_time_from_system()
 	var r := await _fetch(feed, "", true)
 	_busy = false
 	offer = {}

@@ -68,6 +68,12 @@ func _feed(version: String, names: Array, base := "https://seancheren.com/boardm
 	return JSON.stringify({"tag_name": version, "published_at": "2026-12-18T00:00:00Z", "assets": assets})
 
 func _pure() -> void:
+	# The repeat goes by the clock: timers stop while the computer sleeps.
+	var clock: Node = Updater.new()
+	var start := Time.get_unix_time_from_system()
+	_check("no check is due just after launch", not clock.due(start + Updater.STEP))
+	_check("a check is due six hours later", clock.due(start + Updater.INTERVAL + 1.0))
+	clock.free()
 	_check("compare: numeric, not textual", UpdateCheck.compare("0.9.0", "0.10.0") == -1 and UpdateCheck.compare("0.6.0", "0.6.0") == 0 and UpdateCheck.compare("1.0.0", "0.99.9") == 1)
 	_check("compare: missing parts are zero", UpdateCheck.compare("1.2", "1.2.0") == 0 and UpdateCheck.compare("1.2.1", "1.2") == 1)
 	_check("compare: junk never counts as newer", not UpdateCheck.newer("abc", "0.6.0") and not UpdateCheck.newer("0.7.0", "") and not UpdateCheck.newer("0.7.0-beta", "0.6.0"))
