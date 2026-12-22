@@ -8,6 +8,9 @@ extends Control
 const Pieces := preload("res://ui/pieces.gd")
 const Boards := preload("res://ui/boards.gd")
 const Session := preload("res://ui/session.gd")
+const HandsOff := preload("res://ui/handsoff.gd")
+const GAMES := ["chess","backgammon","mancala","handsoff"]  # the lobby's games, top to bottom
+const NAMES := {"chess": "Chess", "backgammon": "Backgammon", "mancala": "Mancala", "handsoff": "HandsOff"}
 const START := "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR"
 const SIDES := ["White","Black"]
 const SKILLS := ["Easy","Medium","Hard"]  # the AI strengths, in the order the website numbers them (0, 1, 2)
@@ -24,6 +27,7 @@ var pieces := {}
 var marquetry: Texture2D
 const RAIL := 17.0
 var colors := {}
+var inks := {}  # palette.json's content colours: name -> {"light": Color, "dark": Color} (HandsOff's suits)
 var font: Font = preload("res://fonts/body.ttf")
 var heading: Font = preload("res://fonts/title.ttf")
 var bold: Font = preload("res://fonts/strong.ttf")
@@ -58,6 +62,8 @@ var safe_area := Rect2()
 var _moves_view := Control.new()  # clips the scrolling list; input stays with the app
 var _wakes := 0  # the latest _wake(); an older wake's timer must not end a newer one early
 var _boot_bg: Color = ProjectSettings.get_setting("application/boot_splash/bg_color")  # what this launch started with
+var choosing := -1  # HandsOff: the wild card waiting for the colour it names, -1 for none
+var name_edit := LineEdit.new()  # HandsOff: the name field, shown only in the name window
 
 func _ready() -> void:
 	mouse_exited.connect(func(): _hover_at(Vector2(-1,-1)))
@@ -67,6 +73,12 @@ func _ready() -> void:
 	_moves_view.visible = false
 	_moves_view.draw.connect(_draw_moves)
 	add_child(_moves_view)
+	name_edit.visible = false
+	name_edit.max_length = Session.NAME_MAX
+	name_edit.placeholder_text = "Your name"
+	name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_edit.text_submitted.connect(func(_t: String) -> void: _action("name_ok"))
+	add_child(name_edit)
 	_theme()
 	add_child(net)
 	net.changed.connect(_refresh)
@@ -140,9 +152,13 @@ func _theme() -> void:
 	set_theme_mode(dark)
 
 func set_theme_mode(dark: bool) -> void:
-	var roles: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://palette/palette.json")).roles
+	var palette: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://palette/palette.json"))
+	var roles: Dictionary = palette.roles
 	for key in roles:
 		colors[key] = Color(roles[key]["dark" if dark else "light"])
+	for key in palette.colors:
+		inks[key] = {"light": Color(palette.colors[key].light), "dark": Color(palette.colors[key].dark)}
+	_style_name_edit()
 	if pieces.is_empty():
 		pieces = Pieces.make(colors)
 		marquetry = _grain()
@@ -160,7 +176,9 @@ func _refresh() -> void:
 		picked = -1
 		drag = -1
 		dragging = false
-		dialog = ""
+		if dialog != "name":
+			dialog = ""  # a question about the last view; the name being typed stays
+		choosing = -1
 		copied = false
 	if net.view.is_empty() and dialog != "join":
 		dialog = ""  # a question about a table never outlives the table
@@ -307,8 +325,14 @@ func _draw() -> void:
 	_moves_view.visible = _moves_shown()
 	if _moves_view.visible:
 		_moves_panel(net.view)
-	if dialog != "" and (dialog == "join" or not net.view.is_empty()):
+	if dialog != "" and (dialog == "join" or dialog == "name" or not net.view.is_empty()):
 		_modal()
+	if name_edit.visible != (dialog == "name"):
+		name_edit.visible = dialog == "name"
+		if name_edit.visible:
+			name_edit.text = net.player_name
+			name_edit.grab_focus.call_deferred()
+			name_edit.select_all.call_deferred()
 
 ## Pixels per point of the screen (2 on a Retina Mac, 3 on most iPhones); 1 where Godot does not know it.
 func _points() -> float:
@@ -338,28 +362,32 @@ func _lobby() -> void:
 		wide = true
 	var cw := clampf((area.size.x/u-64)/2,300,332) if wide else 332.0  # a column's width
 	var mid := area.get_center()
-	var games := mid+Vector2(cw/2+16,0)*u if wide else mid+Vector2(0,-46*u)  # the middle game card
+	var games := mid+Vector2(cw/2+16,0)*u if wide else mid+Vector2(0,-45*u)  # the middle of the game cards
 	var choices := mid-Vector2(cw/2+16,0)*u if wide else mid  # the left column's centre, or the screen's
-	var y: Array = [-130,-66,6,70,122] if wide else [-275,-211,143,209,260]  # title, mode, AI or join, resume, notice
+	var y: Array = [-130,-66,6,70,122] if wide else [-285,-222,143,209,260]  # title, mode, AI or join, resume, notice
 	_text(choices+Vector2(0,y[0]*u),"BoardMind",43*u,colors["heading-1"],(cw-2)*u,true,0,null,true)
 	_button("solo","Vs AI",choices+Vector2(-(cw/4+4),y[1])*u,(cw/2-8)*u,44*u,net.solo)
-	_button("friend","Two players",choices+Vector2(cw/4+4,y[1])*u,(cw/2-8)*u,44*u,not net.solo)
+	_button("friend","With friends",choices+Vector2(cw/4+4,y[1])*u,(cw/2-8)*u,44*u,not net.solo)
 	var art := Boards.new(self)
-	for i in 3:
-		var game: String = ["chess","backgammon","mancala"][i]
-		var pos := games+Vector2(0,(i-1)*91)*u
-		var rect := Rect2(pos-Vector2(cw/2,40)*u,Vector2(cw,80)*u)
+	for i in GAMES.size():
+		var game: String = GAMES[i]
+		var pos := games+Vector2(0,(i-1.5)*76)*u
+		var rect := Rect2(pos-Vector2(cw/2,33)*u,Vector2(cw,66)*u)
 		hits[game]=rect
-		_control(game,rect,25*u)
-		var pt := pos-Vector2((cw/2-47)*u,0)
+		_control(game,rect,23*u)
+		var pt := pos-Vector2((cw/2-45)*u,0)
 		match i:
-			0: _piece("N",pt,67*u)
+			0: _piece("N",pt,58*u)
 			1:
-				art._token(pt-Vector2(9,6)*u,21*u,false)
-				art._die(pt+Vector2(10,8)*u,34*u,5)
-			2: art._seeds(pt,27*u,6,true)
-		_text(pos+Vector2((94-cw/2)*u,0),game.capitalize(),23*u,colors.text,(cw-142)*u,true,-1)
-		_text(pos+Vector2((cw/2-25)*u,0),"›",33*u,colors.accent,22*u)
+				art._token(pt-Vector2(8,5)*u,18*u,false)
+				art._die(pt+Vector2(9,7)*u,29*u,5)
+			2: art._seeds(pt,24*u,6,true)
+			3:
+				var cards := HandsOff.new(self)
+				cards.card(Rect2(pt+Vector2(-21,-23)*u,Vector2(26,36)*u),{"s":3,"k":"number","v":7,"n":"7"},false)
+				cards.card(Rect2(pt+Vector2(-5,-15)*u,Vector2(26,36)*u),{"s":0,"k":"number","v":2,"n":"2"},false)
+		_text(pos+Vector2((88-cw/2)*u,0),NAMES[game],22*u,colors.text,(cw-136)*u,true,-1)
+		_text(pos+Vector2((cw/2-25)*u,0),"›",31*u,colors.accent,22*u)
 	if net.solo:
 		for i in 3:  # the AI's strength: three buttons side by side, the chosen one filled
 			var third := (cw-16)/3
@@ -437,7 +465,7 @@ func _table(v: Dictionary) -> void:
 		them = _pill("",[["Vs AI",true,colors["text-muted"]]],Vector2(right,bar),1,0,false,false)
 	else:
 		them = _pill("copy",[["Copied" if copied else str(v.room),true,colors.text]],Vector2(right,bar),1)
-	_text(Vector2(x,bar),game.capitalize(),19*u,colors["heading-1"],2*minf(x-out.end.x,them.position.x-x)-16*u,true)
+	_text(Vector2(x,bar),NAMES.get(game,game),19*u,colors["heading-1"],2*minf(x-out.end.x,them.position.x-x)-16*u,true)
 	# status row: whose move (or the result), and the moves dropdown for chess
 	var end := right
 	if chess and v.ready:
@@ -447,11 +475,18 @@ func _table(v: Dictionary) -> void:
 		"chess": _board(v)
 		"mancala": Boards.new(self).mancala(v,board)
 		"backgammon": Boards.new(self).backgammon(v,board,picked)
+		"handsoff": HandsOff.new(self).draw(v,board)
 	if info != "":
 		_note(Vector2(x,note),info,column.size.x)
 	var full := right-left  # the buttons line up with the board's outer edge, or fill the column
 	var half := (full-10*u)/2
-	if not v.ready:
+	if game == "handsoff":
+		var acts := handsoff_buttons(v)
+		if acts.size() == 1:
+			_button(acts[0][0],acts[0][1],Vector2(x,y),full,46*u,acts[0][2])
+		for k in (acts.size() if acts.size() == 2 else 0):
+			_button(acts[k][0],acts[k][1],Vector2(left+half/2 if k == 0 else right-half/2,y),half,46*u,acts[k][2])
+	elif not v.ready:
 		_button("share","Copy invite link",Vector2(x,y),full,46*u,true)
 	elif solo and v.result != "":
 		_button("again","Rematch  ·  Switch sides",Vector2(x,y),full,46*u,true)
@@ -471,6 +506,10 @@ func _table(v: Dictionary) -> void:
 
 ## The quiet line under the board for Backgammon, Mancala and a table still waiting for a player.
 func _info(v: Dictionary, game: String) -> String:
+	if game == "handsoff":
+		if v.phase == "lobby":
+			return "Tap the code to copy the invite link" if not v.get("solo",false) else ""
+		return str(v.log.back()) if not v.log.is_empty() else ""
 	if not v.ready:
 		return "Tap the code to copy the invite link"
 	if game == "backgammon":
@@ -495,6 +534,8 @@ func status_of(v: Dictionary) -> Dictionary:
 	if net.notice != "":
 		out.head = net.notice
 		out.ink = colors.danger
+	elif v.get("game") == "handsoff":
+		_handsoff_status(v,out)
 	elif not v.ready:
 		out.head = "Waiting for a player"
 	elif v.result != "":
@@ -515,6 +556,53 @@ func status_of(v: Dictionary) -> Dictionary:
 			out.detail = "·  Draw offered"
 			out.detail_ink = colors.accent
 	return out
+
+func _handsoff_status(v: Dictionary, out: Dictionary) -> void:
+	var seat := int(v.seat)
+	var players: Array = v.players
+	match v.phase:
+		"lobby":
+			out.head = "Waiting for players" if players.size() < 2 else "Ready when you are"
+			out.detail = "·  %d of %d seated" % [players.size(),int(v.max)]
+		"over":
+			out.head = "You won" if int(players[seat].cards) == 0 else str(v.result).trim_suffix(" wins")+" won"
+		_:
+			if int(v.turn) == seat:
+				out.head = "Your turn"
+				if int(v.owed) > 0:
+					out.detail = "·  Play a Grab or take %d" % int(v.owed)
+					out.detail_ink = colors.danger
+				elif v.canPass:
+					out.detail = "·  Play the card you drew or keep it"
+				else:
+					out.detail = "·  Match the top card or draw"
+			else:
+				var p: Dictionary = players[int(v.turn)]
+				out.head = str(p.name)+(" is thinking…" if p.ai else " to play")
+
+## HandsOff's buttons under the table, at most two: [id, label, primary].
+func handsoff_buttons(v: Dictionary) -> Array:
+	var acts := []
+	match v.phase:
+		"lobby":
+			if not v.get("solo",false):
+				acts.append(["share","Copy invite link",not v.canStart])
+			if v.canStart:
+				acts.append(["start","Start",true])
+		"over":
+			acts.append(["again","New game",true])
+		_:
+			if v.canPass:
+				acts.append(["hpass","Keep and pass",false])
+			elif v.canDraw:
+				acts.append(["hdraw",v.drawLabel,not v.hand.any(func(card: Dictionary) -> bool: return card.ok)])
+			if v.canCall:
+				acts.append(["hcall","Last one!",true])
+			elif v.get("catch") is Dictionary:
+				acts.append(["hcatch","Catch "+str(v.catch.name),true])
+			elif net.skip_in() == 0.0:
+				acts.append(["hskip","Skip "+str(v.players[int(v.turn)].name),false])
+	return acts
 
 func _status(v: Dictionary, at: Vector2, width: float) -> void:
 	var st := status_of(v)
@@ -827,12 +915,30 @@ func _board(v: Dictionary) -> void:
 
 ## The dialog on its own scale (u is put back after), so it fits a short window and keeps touch-size keys;
 ## in a short wide window the code window sets its keypad beside the code.
+## The name field in the theme's colours and faces (set again when the theme changes).
+func _style_name_edit() -> void:
+	var box := StyleBoxFlat.new()
+	box.bg_color = colors.key
+	box.border_color = colors.accent
+	box.set_border_width_all(2)
+	box.set_corner_radius_all(12)
+	box.content_margin_left = 12
+	box.content_margin_right = 12
+	name_edit.add_theme_stylebox_override("normal",box)
+	name_edit.add_theme_stylebox_override("focus",box)
+	name_edit.add_theme_font_override("font",bold)
+	name_edit.add_theme_color_override("font_color",colors.text)
+	name_edit.add_theme_color_override("font_placeholder_color",colors["text-muted"])
+	name_edit.add_theme_color_override("caret_color",colors.accent)
+	name_edit.add_theme_color_override("selection_color",colors["selection-background"])
+	name_edit.add_theme_color_override("font_selected_color",colors.text)
+
 func _modal() -> void:
 	hits.clear()
 	draw_rect(area,Color(colors.background,0.85))
 	var table_u := u
 	var m := area.get_center()
-	var h := 466 if dialog == "join" else 210
+	var h: float = {"join": 466, "colour": 300, "name": 240}.get(dialog,210)
 	u = _scale_for(390,h+48)
 	var flat := minf(area.size.x/688,area.size.y/298)  # the code window with the keypad beside the code
 	if dialog == "join" and flat > u*1.1:
@@ -844,6 +950,22 @@ func _modal() -> void:
 	_box(Rect2(m-Vector2(171,h/2.0)*u,Vector2(342,h)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
 	if dialog == "join":
 		_join(m,m+Vector2(0,4.5)*u,[-196,-142,153,202])
+	elif dialog == "colour":
+		_text(m-Vector2(0,116*u),"Name the colour",23*u,colors.text,302*u,true)
+		var hands := HandsOff.new(self)
+		for k in 4:
+			var at := m+Vector2((k%2-0.5)*150,(k/2)*64-48)*u
+			_button("colour%d" % k,str(net.view.suits[k]),at,142*u,56*u)
+			draw_circle(at-Vector2(55,0)*u,8*u,hands.ink(k,colors.background.get_luminance() < 0.5),true,-1,true)
+		_button("cancel","Cancel",m+Vector2(0,100)*u,152*u,44*u)
+	elif dialog == "name":
+		_text(m-Vector2(0,82*u),"Your name",23*u,colors.text,302*u,true)
+		name_edit.position = m+Vector2(-140,-56)*u
+		name_edit.size = Vector2(280,52)*u
+		name_edit.add_theme_font_size_override("font_size",roundi(20*u))
+		_reach(Rect2(name_edit.position,name_edit.size))
+		_button("cancel","Cancel",m+Vector2(-79,60)*u,142*u,49*u)
+		_button("name_ok","Save",m+Vector2(79,60)*u,142*u,49*u,true)
 	elif dialog == "resign":
 		_text(m-Vector2(0,41*u),"Resign this game?",24*u,colors.text,302*u,true)
 		_button("cancel","Play on",m+Vector2(-79,40)*u,142*u,49*u,true)
@@ -877,9 +999,25 @@ func _action(id: String) -> void:
 		"stop": net.cancel()
 		"solo","friend": net.solo = id == "solo"
 		"easy","medium","hard": net.set_skill(SKILLS.find(id.capitalize()))
-		"chess","mancala","backgammon": net.send("create",id)
+		"chess","mancala","backgammon","handsoff": net.send("create",id)
+		"start","hskip": net.send("start" if id == "start" else "skip")
+		"hdraw": net.send("move","draw")
+		"hpass": net.send("move","pass")
+		"hcall": net.send("move","call")
+		"hcatch": net.send("move","catch:%d" % int(net.view.catch.seat))
+		"board_deck":
+			var decks: Array = net.view.get("decks",["tame"])
+			net.set_deck(decks[(decks.find(net.view.get("tone","tame"))+1)%decks.size()])
+		"board_name": dialog = "name"
+		"name_ok":
+			net.set_player_name(name_edit.text)
+			dialog = ""
 		"again","draw","roll": net.send(id)
-		"leave": net.leave()
+		"leave":
+			if net.view.get("phase") == "lobby" and net.view.get("players",[]).size() > 1:
+				net.send("leave")  # out of the waiting room for good; the code still lets you back in
+			else:
+				net.leave()
 		"moves":
 			moves_open = not moves_open
 			moves_scroll = 0.0  # opens on the newest move
@@ -895,6 +1033,7 @@ func _action(id: String) -> void:
 		"cancel":
 			dialog = ""
 			picked = -1
+			choosing = -1
 			if net.pending not in ["","poll"]:
 				net.cancel()
 		"Clear": code = ""
@@ -907,7 +1046,18 @@ func _action(id: String) -> void:
 			net.send("resign")
 			dialog = ""
 		_:
-			if id.begins_with("point"):
+			if id.begins_with("card"):
+				var card := int(id.substr(4))
+				if card >= 80:  # a wild names a colour first
+					choosing = card
+					dialog = "colour"
+				else:
+					net.send("move","play:%d" % card)
+			elif id.begins_with("colour") and choosing >= 0:
+				net.send("move","play:%d:%d" % [choosing,int(id.substr(6))])
+				choosing = -1
+				dialog = ""
+			elif id.begins_with("point"):
 				var n := int(id.substr(5))
 				picked = -1 if picked == n else n
 			elif id.begins_with("pit") or id.contains("-"):

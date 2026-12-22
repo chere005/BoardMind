@@ -117,4 +117,44 @@ final class Computer {
         }
         return $choice;
     }
+
+    // HandsOff: the move for the AI seat whose turn it is, as the move string api.php takes ("play:<card>",
+    // "play:<card>:<colour>", "draw", "pass"). Easy plays any card that fits; Medium keeps its wilds and
+    // follows the suit it holds most; Hard also answers a short-handed next player with Grabs and Blocks and
+    // burns the colour that sheds the most.
+    static function handsoff(array $p, int $skill=1): string {
+        $seat=$p['turn'];
+        $hand=$p['hands'][$seat];
+        $cards=HandsOff::playable($p,$seat);
+        if (!$cards) return $p['drew']>=0 ? 'pass' : 'draw';
+        $most=self::suitCounts($hand);
+        arsort($most);
+        $colour=(int)array_key_first($most);
+        if ($skill===0) {
+            $card=$cards[array_rand($cards)];
+            return HandsOff::wild($card) ? "play:$card:".random_int(0,3) : "play:$card";
+        }
+        $next=count($p['hands'][HandsOff::after($p,$seat)]);
+        $best=-PHP_INT_MAX;
+        $choice=$cards[0];
+        foreach ($cards as $card) {
+            $k=HandsOff::kind($card);
+            $score=HandsOff::wild($card) ? -20 : 3*($most[HandsOff::suit($card)]??0);
+            if ($skill===2) {
+                if ($next<=2 && in_array($k,['grab','grab4','block','flip'],true)) $score+=40;
+                if ($k==='burn') $score+=10*min(HandsOff::BURN,self::suitCounts($hand)[$colour]??0);
+                if (count($hand)<=2) $score+=HandsOff::wild($card) ? 30 : 0;
+            }
+            if ($p['owed']>0) $score=$k==='grab' ? 10 : 5;
+            if ($score>$best) { $best=$score; $choice=$card; }
+        }
+        return HandsOff::wild($choice) ? "play:$choice:$colour" : "play:$choice";
+    }
+
+    // How many cards of each suit a hand holds (wilds not counted), every suit listed.
+    private static function suitCounts(array $hand): array {
+        $count=array_fill(0,HandsOff::SUITS,0);
+        foreach ($hand as $c) if (!HandsOff::wild($c)) $count[HandsOff::suit($c)]++;
+        return $count;
+    }
 }

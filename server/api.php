@@ -4,6 +4,7 @@ require_once __DIR__.'/chess.php';
 require_once __DIR__.'/mancala.php';
 require_once __DIR__.'/backgammon.php';
 require_once __DIR__.'/computer.php';
+require_once __DIR__.'/handsoff.php';
 const GAMES=['mancala'=>Mancala::class,'backgammon'=>Backgammon::class];
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
@@ -58,6 +59,10 @@ function play(array &$r, Chess $g, string $uci): void {
 }
 
 function change(array &$r, string $action, string $id, array $in): void {
+    if (($r['game']??'')==='handsoff') {
+        handsoffChange($r,$action,$id,$in);
+        return;
+    }
     if ($action==='join' && count($r['ids'])===1 && $r['ids'][0]!==$id) {
         $r['ids'][]=$id;
         $r['version']++;
@@ -116,6 +121,153 @@ function computerTurn(array &$r): void {
     change($r,$action,Computer::ID,['version'=>$r['version'],'move'=>$key]);
 }
 
+// --- HandsOff: 2 to 8 seats, each with a name; the rules are in handsoff.php ---
+
+const HANDSOFF_AI=3;  // computer seats at a Vs AI table
+const NAME_MAX=14;
+function skipAfter(): int { return max(1,(int)(getenv('BOARDMIND_SKIP') ?: 60)); }  // seconds before others may skip a player
+function graceAfter(): float { return (float)(getenv('BOARDMIND_GRACE') ?: 2.5); }  // seconds the AI waits on a last card
+
+function isComputer(string $id): bool { return str_starts_with($id,Computer::ID); }
+
+// A seat's name: printable, one line, at most NAME_MAX characters, "Player N" when empty, and never one
+// another seat at the table already has.
+function seatName(mixed $name, array $names, int $seat): string {
+    $name=is_string($name) ? preg_replace('/[\p{C}\s]+/u',' ',$name) : '';
+    $name=trim(preg_replace('/^(.{0,'.NAME_MAX.'}).*$/us','$1',trim($name??''))??'');
+    if ($name==='') $name='Player '.($seat+1);
+    $base=$name;
+    $taken=array_map('mb_strtolower_safe',array_diff_key($names,[$seat=>true]));
+    for ($k=2; in_array(mb_strtolower_safe($name),$taken,true); $k++) {
+        $name=preg_replace('/^(.{0,'.(NAME_MAX-1-strlen((string)$k)).'}).*$/us','$1',$base).' '.$k;
+    }
+    return $name;
+}
+function mb_strtolower_safe(string $s): string { return function_exists('mb_strtolower') ? mb_strtolower($s) : strtolower($s); }
+
+function handsoffCreate(array &$r, array $in): void {
+    $r['names']=[seatName($in['name']??'',[],0)];
+    $r['position']=HandsOff::lobby(Decks::known($in['deck']??''));
+    HandsOff::seat($r['position']);
+    if ($r['solo']) {
+        for ($k=1;$k<=HANDSOFF_AI;$k++) {
+            $r['ids'][]=Computer::ID.":$k";
+            $r['names'][]=seatName("AI $k",$r['names'],$k);
+            HandsOff::seat($r['position']);
+        }
+        HandsOff::deal($r['position'],count($r['ids']));
+    }
+    $r['result']='';
+    $r['at']=microtime(true);
+}
+
+function handsoffChange(array &$r, string $action, string $id, array $in): void {
+    $p=&$r['position'];
+    $seat=array_search($id,$r['ids'],true);
+    if ($seat===false) {
+        if ($action!=='join') fail('This room is already full.');
+        if ($p['phase']==='play') fail('The game has started. Join between games.');
+        if (!HandsOff::seat($p)) fail('This room is already full.');
+        $r['names'][]=seatName($in['name']??'',$r['names'],count($r['ids']));
+        $r['ids'][]=$id;
+        handsoffChanged($r);
+        return;
+    }
+    if ($action==='poll' && ($r['solo']??false) && ($in['version']??null)===$r['version']) {
+        if (handsoffComputer($r)) handsoffChanged($r);
+        return;
+    }
+    if (in_array($action,['create','join','poll'],true)) return;
+    $ok=false;
+    if ($action==='name') {
+        $r['names'][$seat]=seatName($in['name']??'',$r['names'],$seat);
+        $ok=true;
+    } elseif ($action==='leave') {
+        if (count($r['ids'])>1 && HandsOff::unseat($p,$seat)) {
+            array_splice($r['ids'],$seat,1);
+            array_splice($r['names'],$seat,1);
+            $ok=true;
+        }
+    } elseif (($in['version']??null)!==$r['version']) {
+        return;  // pressed on an older view: it no longer applies
+    } elseif ($action==='deck') {
+        if ($p['phase']!=='play') {
+            $p['tone']=Decks::known($in['deck']??'');
+            $ok=true;
+        }
+    } elseif ($action==='start' || $action==='again') {
+        $ok=HandsOff::deal($p,count($r['ids']));
+    } elseif ($action==='skip') {
+        $ok=!($r['solo']??false) && $p['phase']==='play' && $seat!==$p['turn'] && microtime(true)-$r['at']>=skipAfter() && HandsOff::skip($p);
+    } elseif ($action==='move' && is_string($in['move']??null)) {
+        $ok=HandsOff::move($p,$seat,$in['move']);
+    }
+    if (!$ok) fail('That move is unavailable.');
+    handsoffChanged($r);
+}
+
+function handsoffChanged(array &$r): void {
+    $p=$r['position'];
+    $r['result']=$p['phase']==='over' ? ($r['names'][$p['winner']]??'A player').' wins' : '';
+    $r['at']=microtime(true);
+    $r['version']++;
+}
+
+// One step of a Vs AI table, asked by the player's poll: a computer seat catches a player who did not call
+// their last card (after a grace to call it), or makes its move and calls its own last card. Returns
+// whether anything changed. The AI waits while a last card may still be called or caught.
+function handsoffComputer(array &$r): bool {
+    $p=&$r['position'];
+    if ($p['phase']!=='play' || !isComputer($r['ids'][$p['turn']])) return false;
+    $skill=$r['skill']??1;
+    $x=$p['exposed'];
+    if ($x>=0) {
+        if (microtime(true)-$r['at']<graceAfter()) return false;
+        if (!isComputer($r['ids'][$x]) && $skill>0) return HandsOff::catch($p,$p['turn'],$x);
+    }
+    $seat=$p['turn'];
+    if (!HandsOff::move($p,$seat,Computer::handsoff($p,$skill))) return false;
+    if ($p['exposed']===$seat && ($skill>0 || random_int(0,1)===1)) HandsOff::call($p,$seat);
+    return true;
+}
+
+// Everything one seat may see: its own hand, everyone's card count, the top card, and what was played.
+function handsoffView(array $r, string $id, string $code): array {
+    $p=$r['position'];
+    $seat=array_search($id,$r['ids'],true);
+    if ($seat===false) fail('You left this table.');
+    $n=count($r['ids']);
+    $playing=$p['phase']!=='lobby';
+    $live=$p['phase']==='play';
+    $deck=Decks::deck($p['tone']);
+    $players=[];
+    foreach ($r['ids'] as $s=>$who) {
+        $players[]=['name'=>$r['names'][$s],'cards'=>$playing ? count($p['hands'][$s]??[]) : 0,'turn'=>$live && $s===$p['turn'],
+            'last'=>$live && $s===$p['exposed'],'ai'=>isComputer($who)];
+    }
+    $out=['game'=>'handsoff','room'=>$code,'seat'=>$seat,'version'=>$r['version'],'phase'=>$p['phase'],'ready'=>$n>=2,
+        'players'=>$players,'turn'=>$p['turn'],'tone'=>$p['tone'],'decks'=>array_keys(Decks::ALL),'title'=>$deck['title'],
+        'suits'=>$deck['suits'],'result'=>$r['result'],'canStart'=>!$live && $n>=HandsOff::MIN_PLAYERS,'hand'=>[],'log'=>[],
+        'last'=>[],'max'=>HandsOff::MAX_PLAYERS];
+    if (!$playing) return $out;
+    $out['hand']=array_map(fn(int $c): array => HandsOff::describe($p['tone'],$c)+['ok'=>HandsOff::canPlay($p,$seat,$c)],$p['hands'][$seat]??[]);
+    $out['top']=HandsOff::describe($p['tone'],end($p['pile']));
+    $out['colour']=$p['colour'];
+    $out['owed']=$p['owed'];
+    $out['clockwise']=$p['direction']>0;
+    $out['stock']=count($p['stock']);
+    $out['log']=array_map(fn(array $e): string => HandsOff::event($p,$e,$r['names']),array_slice($p['history'],-8));
+    if (!$live) return $out;
+    $mine=$seat===$p['turn'];
+    $out['canDraw']=$mine && $p['drew']<0;
+    $out['drawLabel']=$p['owed']>0 ? 'Take '.$p['owed'] : 'Draw';
+    $out['canPass']=$mine && $p['drew']>=0;
+    $out['canCall']=$p['exposed']===$seat;
+    $out['catch']=$p['exposed']>=0 && $p['exposed']!==$seat ? ['seat'=>$p['exposed'],'name'=>$r['names'][$p['exposed']]] : null;
+    $out['skipIn']=!($r['solo']??false) && !$mine ? max(0.0,skipAfter()-(microtime(true)-$r['at'])) : -1;
+    return $out;
+}
+
 function position(array $r): Chess {
     $g=new Chess;
     foreach ($r['position'] as $key=>$value) $g->$key=$value;
@@ -123,6 +275,7 @@ function position(array $r): Chess {
 }
 
 function view(array $r, string $id, string $code): array {
+    if (($r['game']??'')==='handsoff') return handsoffView($r,$id,$code);
     $game=GAMES[$r['game']??'chess']??null;
     $seat=array_search($id,$r['ids'],true);
     $turn=$game ? $r['position']['turn'] : ($r['position']['white']?0:1);
@@ -173,18 +326,22 @@ if (!$lock || !flock($lock,LOCK_EX)) fail('Please retry.');
 if ($create) {
     if (file_exists($path)) fail('Room busy. Try again.');
     $kind=$in['game']??'chess';
-    if (!in_array($kind,['chess','mancala','backgammon'],true)) fail('Unknown game.');
+    if (!in_array($kind,['chess','mancala','backgammon','handsoff'],true)) fail('Unknown game.');
     $r=['game'=>$kind,'version'=>1,'ids'=>[$id],'owner'=>$client];
     $r['solo']=($in['solo']??false)===true;
     $r['skill']=in_array($in['skill']??null,[0,1,2],true)?$in['skill']:1;
-    if ($r['solo']) $r['ids'][]=Computer::ID;
-    resetGame($r);
+    if ($kind==='handsoff') handsoffCreate($r,$in);
+    else {
+        if ($r['solo']) $r['ids'][]=Computer::ID;
+        resetGame($r);
+    }
 } else {
     if (!is_file($path) || filemtime($path)<time()-172800) fail('Room not found or expired.');
     $r=json_decode(file_get_contents($path),true,16,JSON_THROW_ON_ERROR);
 }
 $before=$r['version'];
 if (($r['game']??'chess')!=='chess' && !isset($in['game'])) fail('Update BoardMind to join.');
+if (($r['game']??'')==='handsoff' && ($in['client']??1)<2) fail('Update BoardMind to join.');
 try {
     change($r,$action,$id,$in);
 } catch (InvalidArgumentException $e) {

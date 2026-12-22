@@ -5,16 +5,26 @@ extends Node
 
 signal changed
 const SITE := "https://seancheren.com/boardmind/"
-const GAMES := ["chess", "backgammon", "mancala"]
+const GAMES := ["chess", "backgammon", "mancala", "handsoff"]
+const CLIENT := 2  ## what the website may send: 2 = HandsOff tables too (an older client is asked to update)
+const NAME_MAX := 14  ## a HandsOff seat name, in characters
+## QuipMind and JestMind kept HandsOff's name and deck in their start.cfg; read once if this seat has none.
+const EARLIER := ["SickMind", "JestMind"]
 const ROOM_GONE := "Room not found or expired."
+const LEFT := "You left this table."  ## the answer to leaving a HandsOff waiting room
 ## Errors after which this table cannot be played from here; a poll that gets one returns to the lobby.
-const ENDED := [ROOM_GONE, "This room is already full.", "Invalid session.", "Enter a six-digit code."]
+const ENDED := [ROOM_GONE, LEFT, "This room is already full.", "Invalid session.", "Enter a six-digit code."]
 var site := SITE
 var path := "user://seat.cfg"
 var token := ""
 var room := ""
 var solo := false
 var skill := 1  # the AI's strength: 0 Easy, 1 Medium, 2 Hard; kept in seat.cfg
+var player_name := ""  # this player's name at HandsOff tables; kept in seat.cfg
+var deck := "tame"  # the HandsOff deck a new table deals from; kept in seat.cfg
+## Where QuipMind and JestMind keep their data (the user data folder's parent); "" = the real one on desktop.
+var earlier_dir := ""
+var view_at := 0  # when the shown view arrived (ms), so a skip countdown can run between answers
 var view := {}
 var notice := ""
 var pending := ""
@@ -40,6 +50,7 @@ func _ready() -> void:
 		room = table if table is String and valid_room(table) else ""
 		var strength: Variant = cfg.get_value("lobby", "skill", 1)
 		skill = int(strength) if strength is int and strength in [0, 1, 2] else 1
+	_handsoff(cfg)
 	if token.is_empty():
 		token = _new_token()
 	set_process(false)
@@ -49,6 +60,70 @@ static func valid_token(text: String) -> bool:
 
 static func valid_room(text: String) -> bool:
 	return text.length() == 6 and text.is_valid_int() and text.to_int() >= 100000
+
+# HandsOff's name and deck: this seat's own, or the first time, the ones QuipMind or JestMind kept.
+func _handsoff(cfg: ConfigFile) -> void:
+	if cfg.has_section("handsoff"):
+		player_name = clean_name(cfg.get_value("handsoff", "name", ""))
+		var saved: Variant = cfg.get_value("handsoff", "deck", "tame")
+		deck = saved if saved is String and saved in ["tame", "sick"] else "tame"
+		return
+	player_name = _earlier("name")
+	var tone := _earlier("tone")
+	deck = tone if tone in ["tame", "sick"] else "tame"
+
+## A name as the website keeps it: one printable line of at most NAME_MAX characters.
+static func clean_name(text: Variant) -> String:
+	if not text is String:
+		return ""
+	var out := ""
+	for ch: String in text:
+		out += " " if ch.unicode_at(0) < 32 or ch.unicode_at(0) == 127 else ch
+	while out.contains("  "):
+		out = out.replace("  ", " ")
+	return out.strip_edges().left(NAME_MAX).strip_edges()
+
+## HandsOff's saved name or deck from QuipMind or JestMind (desktop only; the newer file wins), "" if none.
+func _earlier(key: String) -> String:
+	var base := earlier_dir
+	if base == "" and path == "user://seat.cfg" and not OS.has_feature("web") and not OS.has_feature("mobile"):
+		base = OS.get_user_data_dir().get_base_dir()
+	if base == "":
+		return ""
+	var found := ""
+	var newest := -1
+	for app in EARLIER:
+		var file := base.path_join(app).path_join("start.cfg")
+		var cfg := ConfigFile.new()
+		if not FileAccess.file_exists(file) or cfg.load(file) != OK:
+			continue
+		var value: Variant = cfg.get_value("handsoff", key, "")
+		var when := FileAccess.get_modified_time(file)
+		if value is String and value != "" and when > newest:
+			found = value
+			newest = when
+	return clean_name(found) if key == "name" else found
+
+## This player's HandsOff name, kept for the next table; at a table it renames the seat.
+func set_player_name(text: String) -> void:
+	player_name = clean_name(text)
+	_save()
+	if not view.is_empty() and view.get("game") == "handsoff":
+		send("name", player_name)
+
+## The deck for the next HandsOff table; at a table between games it switches that table's deck.
+func set_deck(tone: String) -> void:
+	deck = tone if tone in ["tame", "sick"] else "tame"
+	_save()
+	if not view.is_empty() and view.get("game") == "handsoff" and view.get("phase") != "play":
+		send("deck", deck)
+
+## Seconds until this seat may skip the player to move, -1 when it may not at all.
+func skip_in() -> float:
+	var wait := float(view.get("skipIn", -1.0))
+	if wait < 0 or view.get("phase") != "play":
+		return -1.0
+	return maxf(0.0, wait - (Time.get_ticks_msec() - view_at) / 1000.0)
 
 static func _new_token() -> String:
 	return Crypto.new().generate_random_bytes(24).hex_encode()
@@ -76,10 +151,13 @@ func send(action: String, argument := "") -> void:
 		_http.cancel_request()
 	elif pending != "":
 		return
-	var data := {"action":action, "game":argument if action=="create" and argument!="" else "chess", "token":token, "room":room, "version":int(view.get("version",0))}
+	var data := {"action":action, "game":argument if action=="create" and argument!="" else "chess", "token":token, "room":room, "version":int(view.get("version",0)), "client":CLIENT, "name":player_name}
 	if action == "create":
 		data.solo = solo
 		data.skill = skill
+		data.deck = deck
+	if action == "deck":
+		data.deck = argument
 	if action == "join":
 		data.room = argument
 	if action == "move":
@@ -100,10 +178,46 @@ func _lost() -> void:
 	changed.emit()
 
 ## True if `data` is a table this client can draw: every key the screens read is there, of the right kind.
+## A whole HandsOff view: the seats and, once dealt, this seat's hand and the pile, all of the right kinds.
+static func complete_handsoff(data: Dictionary) -> bool:
+	for key in ["seat", "turn", "version", "max"]:
+		if not data.get(key) is float:
+			return false
+	var players: Variant = data.get("players")
+	if not players is Array or players.is_empty() or players.size() > 8 or data["seat"] < 0 or data["seat"] >= players.size() or data["turn"] < 0:
+		return false
+	for p: Variant in players:
+		if not p is Dictionary or not p.get("name") is String or not p.get("cards") is float or not p.get("turn") is bool or not p.get("last") is bool or not p.get("ai") is bool:
+			return false
+	if not data.get("phase") in ["lobby", "play", "over"] or not data.get("ready") is bool or not data.get("result") is String or not data.get("canStart") is bool:
+		return false
+	if not data.get("tone") is String or not data.get("decks") is Array or not data.get("suits") is Array or data["suits"].size() != 4 or not data.get("title") is String:
+		return false
+	if not data.get("hand") is Array or not data.get("log") is Array or not data.get("last") is Array:
+		return false
+	for card: Variant in data["hand"]:
+		if not _card(card) or not card.get("ok") is bool:
+			return false
+	if data["phase"] == "lobby":
+		return true
+	if not _card(data.get("top")) or not data.get("colour") is float or data["colour"] < 0 or data["colour"] > 3 or not data.get("owed") is float or not data.get("clockwise") is bool or not data.get("stock") is float:
+		return false
+	if data["phase"] == "over":
+		return true
+	for key in ["canDraw", "canPass", "canCall"]:
+		if not data.get(key) is bool:
+			return false
+	return data.get("drawLabel") is String and data.get("skipIn") is float and (data.get("catch") == null or (data["catch"] is Dictionary and data["catch"].get("seat") is float and data["catch"].get("name") is String))
+
+static func _card(card: Variant) -> bool:
+	return card is Dictionary and card.get("id") is float and card.get("s") is float and card.get("k") is String and card.get("v") is float and card.get("n") is String
+
 static func complete(data: Dictionary) -> bool:
 	var game: Variant = data.get("game")
 	if not game is String or not game in GAMES or not data.get("room") is String or not valid_room(data["room"]):
 		return false
+	if game == "handsoff":
+		return complete_handsoff(data)
 	for key in ["seat", "turn", "offer", "again", "version"]:
 		if not data.get(key) is float:
 			return false
@@ -131,13 +245,14 @@ func _done(result: int, status: int, _headers: PackedStringArray, body: PackedBy
 	_wait = 0.9
 	if data.has("error"):
 		_failed(action, str(data.error))
-	elif data.has("board") and complete(data):
+	elif (data.has("board") or data.get("game") == "handsoff") and complete(data):
 		view = data
+		view_at = Time.get_ticks_msec()
 		view.last = view.last.map(func(i: Variant) -> int: return int(i) if i is float else -1)  # JSON numbers are floats; `in` needs ints
 		room = view.room
 		set_process(true)
 		_save()
-	elif data.has("board"):
+	elif data.has("board") or data.has("game"):
 		_lost()  # not a whole table: keep what is shown and ask again
 		return
 	changed.emit()
@@ -150,8 +265,10 @@ func _failed(action: String, message: String) -> void:
 	if message in ENDED and (action == "poll" or not view.is_empty()):
 		set_process(false)
 		view = {}
-	if message in [ROOM_GONE, "This room is already full."] and _asked == room:
+	if message in [ROOM_GONE, LEFT, "This room is already full."] and _asked == room:
 		_forget()  # Resume would only say the same again
+	if message == LEFT:
+		notice = ""
 
 func _forget() -> void:
 	room = ""
@@ -168,9 +285,16 @@ func _save() -> void:
 		cfg.set_value("seat","token",token)
 		cfg.set_value("seat","room",room)
 		cfg.set_value("lobby","skill",skill)
+		cfg.set_value("handsoff","name",player_name)
+		cfg.set_value("handsoff","deck",deck)
 		cfg.save(path)
 
+var _skip_ready := false
+
 func _process(delta: float) -> void:
+	if _skip_ready != (skip_in() == 0.0):
+		_skip_ready = not _skip_ready
+		changed.emit()  # the Skip button appears without a new view
 	_wait -= delta
 	if _wait <= 0 and pending == "":
 		send("poll")

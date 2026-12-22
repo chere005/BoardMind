@@ -35,6 +35,7 @@ func _initialize() -> void:
 		await _ways_out(size, port)
 		await _move_list(size, port)
 		await _difficulty(size, port)
+		await _handsoff(size, port)
 	for size in [Vector2i(393, 852), Vector2i(852, 393), Vector2i(768, 1024), Vector2i(1280, 800), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1024, 600), Vector2i(340, 500)]:
 		root.size = size
 		await _screen_fit(size)
@@ -109,6 +110,202 @@ func _table(game := "chess", room := "123456") -> String:
 		data["board"] = range(24).map(func(_i: int) -> int: return 0)
 		data.merge({"bar": [0, 0], "off": [0, 0], "dice": [3, 4], "note": ""})
 	return JSON.stringify(data)
+
+# A HandsOff view as the website sends it: n players with long names, this seat holding `cards` cards.
+func _hands_view(phase := "play", n := 4, cards := 7, solo := false) -> Dictionary:
+	var players := []
+	for k in n:
+		players.append({"name": ["Wilhelmina Fox", "Bartholomew Q", "AI 1", "Maximiliana Z", "Ann", "Bo", "Cy", "Dee"][k], "cards": cards if phase != "lobby" else 0, "turn": phase == "play" and k == 1, "last": phase == "play" and k == 2, "ai": k == 2})
+	if phase == "over":
+		players[1]["cards"] = 0
+	var hand := []
+	if phase != "lobby":
+		for k in cards:
+			var id: int = [0, 21, 42, 63, 14, 36, 58, 18, 80, 84, 5, 27, 49, 71, 16, 38, 60, 78, 81, 85][k % 20]
+			var card := _hand_card(id)
+			card["ok"] = k % 3 == 0
+			hand.append(card)
+	var v := {"game": "handsoff", "room": "123456", "seat": 0, "version": 5, "phase": phase, "ready": n >= 2, "players": players, "turn": 1, "tone": "tame", "decks": ["tame", "sick"], "title": "Get rid of your snacks before the picnic ends", "suits": ["Jam", "Custard", "Pickle", "Jelly"], "result": "Bartholomew Q wins" if phase == "over" else "", "canStart": phase != "play" and n >= 2, "hand": hand, "log": [], "last": [], "max": 8, "solo": solo}
+	if phase != "lobby":
+		v.merge({"top": {"id": 84, "s": -1, "k": "grab4", "v": 0, "n": "Food Fight +4"}, "colour": 2, "owed": 4, "clockwise": false, "stock": 61, "log": ["Maximiliana Z played Food Fight +4 (Pickle), and a long note to see it wrap"]}, true)
+	if phase == "play":
+		v.merge({"canDraw": false, "drawLabel": "Take 4", "canPass": false, "canCall": false, "catch": {"seat": 2, "name": "AI 1"}, "skipIn": 0.0}, true)
+	return v
+
+# A card as the website describes it, in the tame deck's words.
+func _hand_card(id: int) -> Dictionary:
+	var suits := ["Jam", "Custard", "Pickle", "Jelly"]
+	if id >= 80:
+		return {"id": id, "s": -1, "k": "burn" if id < 84 else "grab4", "v": 0, "n": "Bonfire" if id < 84 else "Food Fight +4"}
+	var r := id % 20
+	var kind: String = "number" if r < 14 else ["block", "flip", "grab"][(r - 14) / 2]
+	var words: String = str(r / 2 + 1) if kind == "number" else {"block": "Nope", "flip": "Boomerang", "grab": "Splat +2"}[kind]
+	return {"id": id, "s": id / 20, "k": kind, "v": r / 2 + 1 if kind == "number" else 0, "n": suits[id / 20] + " " + words}
+
+## HandsOff in the lobby and at its tables: the game is offered, a damaged view never opens a table, the
+## buttons say what each state allows and send the moves the website takes, a wild asks for its colour,
+## the name window saves the name, and QuipMind's or JestMind's saved name and deck carry over once.
+func _handsoff(size: Vector2i, port: int) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	DirAccess.remove_absolute(_seat)
+	var app := await _open(port)
+	var net = app.net
+	_check(where + "the lobby offers HandsOff with the other games", app.hits.has("handsoff") and app.texts.has("HandsOff"))
+	var answer := {}  # what the website sends; changed in place, since the answer machine holds this one
+	_answer = func(_r: Dictionary) -> Array: return [200, JSON.stringify(answer)]
+	for bad: Array in [["players", []], ["seat", 9], ["hand", [{"id": 3}]], ["top", null], ["suits", ["a"]], ["phase", "dancing"]]:
+		_become(answer, _hands_view())
+		answer[bad[0]] = bad[1]
+		_action(app, "handsoff")
+		await _until(func() -> bool: return net.pending == "")
+		_check(where + "a HandsOff view with a bad %s never opens a table" % bad[0], _lobby(app) and net.notice != "")
+	_become(answer, _hands_view("lobby", 3))
+	_seen.clear()
+	_action(app, "handsoff")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	var asked: Array = _seen.filter(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "create")
+	_check(where + "a new HandsOff table asks for the deck and sends the name, as a client that draws it", asked.size() == 1 and asked[0].get("game") == "handsoff" and asked[0].get("deck") == "tame" and asked[0].has("name") and asked[0].get("client") == 2)
+	_check(where + "the waiting room lists the seats with a way to share, start, switch deck and rename", app.texts.has("Wilhelmina Fox  (you)") and app.hits.has("share") and app.hits.has("start") and app.hits.has("board_deck") and app.hits.has("board_name"))
+	var one: Dictionary = net.view
+	var middle: float = (app.hits["board_deck"].get_center().x + app.hits["board_name"].get_center().x) / 2
+	net.view = one.merged({"decks": ["tame"]}, true)
+	app.queue_redraw()
+	await _frames()
+	_check(where + "with one deck there is no deck to switch, and Name stands in the middle", not app.hits.has("board_deck") and absf(app.hits["board_name"].get_center().x - middle) < 1.0)
+	net.view = one
+	app.queue_redraw()
+	await _frames()
+	_seen.clear()
+	_click(app, app.hits["board_deck"].get_center())
+	await _until(func() -> bool: return net.pending == "")
+	_check(where + "Deck switches the table's deck and remembers it", net.deck == "sick" and _seen.any(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "deck" and r.get("deck") == "sick"))
+	net.set_deck("tame")
+	await _until(func() -> bool: return net.pending == "")
+	_click(app, app.hits["board_name"].get_center())
+	await _frames()
+	_check(where + "Name opens the name window with its field", app.dialog == "name" and app.name_edit.visible and app.area.encloses(Rect2(app.name_edit.position, app.name_edit.size)))
+	app.name_edit.text = "Zed\tthe  Great and Powerful"  # the field stops at 14 characters
+	_seen.clear()
+	_click(app, app.hits["name_ok"].get_center())
+	await _until(func() -> bool: return net.pending == "")
+	await _frames()
+	_check(where + "Save keeps one clean line of at most 14 characters and renames the seat", app.dialog == "" and not app.name_edit.visible and net.player_name == "Zed the Great" and _seen.any(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "name" and r.get("name") == "Zed the Great"))
+	# the game: a lit card plays, a wild asks for its colour first
+	_become(answer, _hands_view("play", 4, 7))
+	answer["turn"] = 0
+	answer["players"][0]["turn"] = true
+	answer["players"][1]["turn"] = false
+	answer.merge({"owed": 0, "canDraw": true, "drawLabel": "Draw", "catch": null, "skipIn": -1.0}, true)
+	answer["hand"][1]["ok"] = true
+	answer["hand"][3]["ok"] = false
+	answer["hand"][0]["ok"] = true
+	answer["hand"][6]["ok"] = false
+	answer["version"] = 6
+	answer["hand"][2]["ok"] = false
+	answer["hand"][4]["ok"] = false
+	answer["hand"][5]["ok"] = false
+	net.send("poll")
+	await _until(func() -> bool: return net.view.get("phase") == "play")
+	await _frames()
+	_check(where + "on your turn the cards that fit are lit and Draw is offered", app.hits.has("card0") and app.hits.has("card21") and not app.hits.has("card42") and app.hits.has("hdraw") and app.texts.has("Your turn"))
+	var wild := {"id": 84, "s": -1, "k": "grab4", "v": 0, "n": "Food Fight +4", "ok": true}
+	answer["hand"].append(wild)
+	answer["version"] = 7
+	net.send("poll")
+	await _until(func() -> bool: return int(net.view.version) == 7)
+	await _frames()
+	_seen.clear()
+	_click(app, app.hits["card84"].get_center())
+	await _frames()
+	_check(where + "a lit wild opens the colour window and sends nothing yet", app.dialog == "colour" and app.choosing == 84 and _seen.filter(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "move").is_empty())
+	var inside := true
+	for id: String in app.hits:
+		inside = inside and app.area.grow(0.5).encloses(app.hits[id])
+	_check(where + "the colour window fits with a button per suit and a Cancel", inside and app.hits.has("colour0") and app.hits.has("colour3") and app.hits.has("cancel"))
+	_click(app, app.hits["colour2"].get_center())
+	await _until(func() -> bool: return net.pending == "")
+	_check(where + "a colour plays the wild naming it", app.dialog == "" and _seen.any(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "move" and r.get("move") == "play:84:2"))
+	_seen.clear()
+	answer["version"] = 8
+	net.send("poll")
+	await _until(func() -> bool: return int(net.view.version) == 8)
+	await _frames()
+	_click(app, app.hits["card0"].get_center())
+	await _until(func() -> bool: return net.pending == "")
+	_check(where + "a lit card plays at once", _seen.any(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "move" and r.get("move") == "play:0"))
+	# another player's turn: Catch, then Skip once the wait is over
+	_become(answer, _hands_view("play", 4, 7))
+	answer["version"] = 9
+	net.send("poll")
+	await _until(func() -> bool: return int(net.view.version) == 9)
+	await _frames()
+	_check(where + "on another's turn no card is lit, and a player on one card can be caught", not app.hits.keys().any(func(id: String) -> bool: return id.begins_with("card")) and app.hits.has("hcatch") and app.texts.has("Catch AI 1"))
+	answer.merge({"catch": null, "skipIn": 0.6, "version": 10}, true)
+	net.send("poll")
+	await _until(func() -> bool: return int(net.view.version) == 10)
+	await _frames()
+	_check(where + "Skip waits while the player may still be thinking", not app.hits.has("hskip"))
+	await _until(func() -> bool: return app.hits.has("hskip"), 3000)
+	_check(where + "and then shows by itself", app.hits.has("hskip") and app.texts.has("Skip Bartholomew Q"))
+	_seen.clear()
+	_click(app, app.hits["hskip"].get_center())
+	await _until(func() -> bool: return net.pending == "")
+	_check(where + "Skip asks the website to pass them over", _seen.any(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "skip"))
+	answer.merge({"canCall": true, "version": 11}, true)
+	answer["players"][0]["last"] = true
+	net.send("poll")
+	await _until(func() -> bool: return int(net.view.version) == 11)
+	await _frames()
+	_check(where + "on one card you are offered Last one!", app.hits.has("hcall") and app.texts.has("Last one!"))
+	_become(answer, _hands_view("over", 4))
+	answer["version"] = 12
+	net.send("poll")
+	await _until(func() -> bool: return int(net.view.version) == 12)
+	await _frames()
+	_check(where + "the end names the winner and offers a new game", app.texts.has("Bartholomew Q wins") and app.hits.has("again") and app.texts.has("Bartholomew Q won"))
+	# leaving: from the waiting room the seat is given up; during a game it is kept
+	_become(answer, _hands_view("lobby", 3))
+	answer["version"] = 13
+	net.send("poll")
+	await _until(func() -> bool: return int(net.view.version) == 13)
+	_answer = func(_r: Dictionary) -> Array: return [200, "{\"error\":\"You left this table.\"}"]
+	_click(app, app.hits["leave"].get_center())
+	await _until(func() -> bool: return net.view.is_empty() and net.pending == "")
+	await _frames()
+	_check(where + "Tables in the waiting room gives up the seat and returns quietly to the lobby", _lobby(app) and net.notice == "" and net.room == "")
+	await _close(app)
+	# a name and deck saved by QuipMind or JestMind, read once
+	var earlier := OS.get_cache_dir().path_join("boardmind-%d-earlier" % OS.get_process_id())
+	for app_dir in ["SickMind", "JestMind"]:
+		DirAccess.make_dir_recursive_absolute(earlier.path_join(app_dir))
+	_write(earlier.path_join("SickMind/start.cfg"), "[handsoff]\ntone=\"sick\"\nname=\"Old Name\"\n".to_utf8_buffer())
+	OS.delay_msec(1100)
+	_write(earlier.path_join("JestMind/start.cfg"), "[handsoff]\nname=\"Jest\\u0007Name that is long\"\n".to_utf8_buffer())
+	DirAccess.remove_absolute(_seat)
+	var fresh = Session.new()
+	fresh.path = _seat
+	fresh.earlier_dir = earlier
+	root.add_child(fresh)
+	_check(where + "a first launch takes HandsOff's name from the newer of QuipMind and JestMind, and the deck from QuipMind", fresh.player_name == "Jest Name that" and fresh.deck == "sick")
+	fresh._save()
+	fresh.queue_free()
+	_write(earlier.path_join("JestMind/start.cfg"), "[handsoff]\nname=\"Another\"\n".to_utf8_buffer())
+	fresh = Session.new()
+	fresh.path = _seat
+	fresh.earlier_dir = earlier
+	root.add_child(fresh)
+	_check(where + "after that BoardMind keeps its own", fresh.player_name == "Jest Name that" and fresh.deck == "sick")
+	fresh.queue_free()
+	for f in ["SickMind/start.cfg", "JestMind/start.cfg", "SickMind", "JestMind", ""]:
+		DirAccess.remove_absolute(earlier.path_join(f))
+	DirAccess.remove_absolute(_seat)
+	await _frames()
+
+# Makes `d` the same as `to`, in place (a lambda keeps the dictionary it saw, not the variable).
+func _become(d: Dictionary, to: Dictionary) -> void:
+	d.clear()
+	d.merge(to)
 
 func _click(view: Control, at: Vector2) -> void:
 	for pressed in [true, false]:
@@ -554,6 +751,13 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 	var screens := {"the lobby": {}, "the lobby vs AI": {}, "the code window": {}}
 	for game in ["chess", "backgammon", "mancala"]:
 		screens["the %s table" % game] = JSON.parse_string(_table(game))
+	screens["the HandsOff waiting room"] = _hands_view("lobby", 8)
+	screens["the HandsOff waiting room with one deck"] = _hands_view("lobby", 8).merged({"decks": ["tame"]}, true)
+	screens["the HandsOff table"] = _hands_view("play", 4, 7)
+	screens["the HandsOff table with eight players and a long hand"] = _hands_view("play", 8, 20)
+	screens["the HandsOff end"] = _hands_view("over", 8)
+	screens["the HandsOff colour window"] = _hands_view("play", 4, 7)
+	screens["the HandsOff name window"] = _hands_view("lobby", 3)
 	screens["the resign question"] = screens["the chess table"]
 	screens["the promotion window"] = screens["the chess table"]
 	var moves: Array = []
@@ -573,7 +777,7 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 	screens["the backgammon table with a long note"] = blocked
 	for label: String in screens:
 		app.net.view = screens[label]
-		app.dialog = {"the code window": "join", "the resign question": "resign", "the promotion window": "promotee7e8"}.get(label, "")
+		app.dialog = {"the code window": "join", "the resign question": "resign", "the promotion window": "promotee7e8", "the HandsOff colour window": "colour", "the HandsOff name window": "name"}.get(label, "")
 		app.moves_open = label.contains("move list")
 		app.net.solo = label == "the lobby vs AI"
 		app.queue_redraw()
@@ -604,10 +808,10 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 		for id: String in app.hits:
 			var r: Rect2 = app.hits[id]
 			inside = inside and app.area.grow(0.5).encloses(r)
-			if id.begins_with("point") or id.begins_with("pit") or id.contains("-"):
+			if id.begins_with("point") or id.begins_with("pit") or id.contains("-") or id.begins_with("card"):
 				continue  # the board's own points and pits scale with the board
 			small = minf(small, minf(r.size.x, r.size.y))
-			if app.dialog == "" and not app.net.view.is_empty() and r.intersects(app.board.grow(-1)):
+			if app.dialog == "" and not app.net.view.is_empty() and r.intersects(app.board.grow(-1)) and not id.begins_with("board_"):
 				clear = false
 		_check(where + "%s is drawn inside the window" % label, app.area.grow(0.5).encloses(app.extent) and inside)
 		_check(where + "%s keeps touch-size buttons (%.0f px)" % [label, small], small >= (44.0 if roomy else 32.0))

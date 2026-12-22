@@ -13,6 +13,13 @@ profile=${NOTARY_PROFILE:-DisplayMind}  # notarytool keychain profile, shared by
 host=ssh.nyc1.nearlyfreespeech.net
 url=https://seancheren.com/boardmind
 app=build/mac/BoardMind.app
+# The deploy lock, if this Mac has one: DEPLOY_LOCK_ON (a file that exists while it is on) and DEPLOY_LOCK_PUSH (its
+# upload command) in the environment or the untracked machine settings, as in MindSuite.
+machine=${MIND_MACHINE_ENV:-.local/machine.env}
+setting() { [ ! -f "$machine" ] || sed -n "s/^$1=//p" "$machine" | tail -1 | sed -e 's/^"\(.*\)"$/\1/' -e "s|^\\\$HOME/|$HOME/|"; }
+lock_on=${DEPLOY_LOCK_ON:-$(setting DEPLOY_LOCK_ON)}
+lock_push=${DEPLOY_LOCK_PUSH:-$(setting DEPLOY_LOCK_PUSH)}
+[ -z "$lock_on" ] || [ ! -e "$lock_on" ] || [ -x "$lock_push" ] || { echo "the deploy lock is on, but DEPLOY_LOCK_PUSH is not a command" >&2; exit 1; }
 updatekey=${MIND_UPDATE_KEY:-$HOME/.mindgames/update-key.pem}  # private, outside every repo; signs SHA256SUMS.txt
 updatepub=data/update-key.pub.pem  # its public half, committed, built into the app
 version=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' project.godot)
@@ -38,11 +45,7 @@ fi
   echo "$updatepub is missing or is not the public half of $updatekey: openssl pkey -in \"$updatekey\" -pubout -out $updatepub, commit it, run again" >&2; exit 1
 }
 echo "== test"
-php -l server/api.php
-php -l server/chess.php
-php -l server/computer.php
-php -l server/backgammon.php
-php -l server/mancala.php
+for f in server/*.php; do php -l "$f"; done
 "$godot" --headless --path . --import >/dev/null
 export GODOT="$godot"
 tools/test.sh
@@ -79,7 +82,7 @@ done
 cp build/web/COPYRIGHT.txt "$app/Contents/Resources/"
 cp server/*.php build/web/
 # Universal template; check both archs.
-lipo "$app/Contents/MacOS/BoardMind" -verify_arch arm64 x86_64
+for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/BoardMind" -verify_arch "$arch"; done  # some lipo versions refuse two at once
 codesign --force --options runtime --timestamp --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 
@@ -130,6 +133,11 @@ release = {"tag_name": version, "published_at": time.strftime("%Y-%m-%dT%H:%M:%S
 PY
 
 echo "== publish $url/"
+# Where a deploy lock is on, only its gate can reach the website: it checks the signed downloads and uploads them, the
+# site, then the feed. Earlier downloads stay.
+if [ -n "$lock_on" ] && [ -e "$lock_on" ]; then
+  "$lock_push" boardmind site=build/web
+else
 # Upload beside live, verify and swap. Retain the previous version and its links.
 stage=$(ssh -o BatchMode=yes "$host" 'mktemp -d /home/protected/boardmind-stage.XXXXXXXX')
 case "$stage" in
@@ -165,6 +173,7 @@ if [ -e "$live" ]; then
 fi
 mv "$stage" "$live" || { if [ -d "$previous" ]; then mv "$previous" "$live"; fi; exit 1; }
 REMOTE
+fi
 trap 'unlink build' EXIT
 # Live only when the site serves the built bytes. The edge cache ignores no-cache and serves old copies for
 # minutes, so every check asks for ?x=<random> (the updater does the same for the feed, the sums and the signature).
@@ -188,7 +197,7 @@ ditto "$app" /Applications/BoardMind.app
 codesign --verify --deep --strict /Applications/BoardMind.app
 
 # Refresh the installer's manifest cache after checking the published files.
-ssh -o BatchMode=yes "$host" 'touch /home/protected/installers-refresh'
+[ -n "$lock_on" ] && [ -e "$lock_on" ] || ssh -o BatchMode=yes "$host" 'touch /home/protected/installers-refresh'  # the gate does it itself
 
 echo "== tag and push $version"
 git tag "$version"

@@ -2,8 +2,17 @@ extends SceneTree
 
 var failed := false
 
+var _started := Time.get_ticks_msec()
+
 func _initialize() -> void:
 	call_deferred("run")
+
+# Watchdog: a script error inside an await would otherwise leave the run hanging.
+func _process(_delta: float) -> bool:
+	if Time.get_ticks_msec() - _started > 240000:
+		push_error("timeout")
+		quit(2)
+	return false
 
 func require(ok: bool, label: String) -> void:
 	if not ok:
@@ -122,6 +131,46 @@ func run() -> void:
 		await request(host,"resign")
 		await request(host,"again")
 		require(host.view.seat==1 and host.view.result=="" and host.view.solo,kind+" solo rematch")
+	# HandsOff: three seats through the website, then a game against the AI
+	var third = load("res://ui/session.gd").new()
+	third.path = ""
+	root.add_child(third)
+	host.solo = false
+	host.player_name = "Ann"
+	other.player_name = "Bo"
+	third.player_name = "Cy"
+	await request(host,"create","handsoff")
+	await request(other,"join",host.room)
+	await request(third,"join",host.room)
+	await request(host,"poll")
+	require(host.view.game=="handsoff" and host.view.phase=="lobby" and host.view.players.map(func(p): return p.name)==["Ann","Bo","Cy"],"handsoff seats")
+	await request(other,"poll")
+	await request(other,"start")
+	var seats := [host,other,third]
+	for net in seats:
+		await request(net,"poll")
+	require(seats.all(func(n): return n.view.phase=="play" and n.view.hand.size()==7),"handsoff deal")
+	for step in 6:
+		var mover = seats.filter(func(n): return int(n.view.turn)==int(n.view.seat))[0]
+		var lit: Array = mover.view.hand.filter(func(c): return c.ok)
+		var before := int(mover.view.version)
+		if lit.is_empty() or mover.view.canPass:
+			await request(mover,"move","pass" if mover.view.canPass else "draw")
+		else:
+			await request(mover,"move","play:%d%s" % [int(lit[0].id),":0" if lit[0].s < 0 else ""])
+		require(int(mover.view.version)>before,"handsoff move %d" % step)
+		for net in seats:
+			await request(net,"poll")
+		require(seats.all(func(n): return n.view.players.map(func(p): return p.cards)==host.view.players.map(func(p): return p.cards)),"handsoff counts agree")
+	host.solo = true
+	await request(host,"create","handsoff")
+	require(host.view.phase=="play" and host.view.players.size()==4 and host.view.solo,"handsoff vs AI")
+	var guard := 0
+	while int(host.view.turn)!=int(host.view.seat) and guard<200:
+		guard += 1
+		await create_timer(0.05).timeout
+		await request(host,"poll")
+	require(int(host.view.turn)==int(host.view.seat),"handsoff AI hands the turn back")
 	print("BoardMind clients: ", "FAILED" if failed else "passed")
 	quit(1 if failed else 0)
 
