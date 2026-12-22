@@ -19,7 +19,7 @@ require_once __DIR__.'/decks.php';
 // and call it before the next player acts; anyone else may catch you first, and you draw 2.
 //
 // A position is plain data (stored as JSON in the table's file): phase lobby -> play -> over, one hand per
-// seat. Every function changes it only when the move fits and says whether it did.
+// seat, and the deck's theme. Every function changes it only when the move fits and says whether it did.
 final class HandsOff {
     const MIN_PLAYERS=2, MAX_PLAYERS=8;
     const SUITS=4, PER_SUIT=20, NUMBERS=7, WILDS=80, CARDS=88, HAND=7;
@@ -46,30 +46,32 @@ final class HandsOff {
     static function debt(int $card): int { return ['grab'=>2,'grab4'=>4][self::kind($card)]??0; }
 
     // The card in words: "Jam 5", "Jam Nope", "Jam Splat +2", "Bonfire", "Food Fight +4".
-    static function label(string $tone, int $card): string {
-        $deck=Decks::deck($tone);
+    static function label(string $tone, int $card, int $theme=0): string {
+        $deck=Decks::deck($tone,$theme);
         $k=self::kind($card);
         $words=$k==='number' ? (string)self::value($card) : $deck['names'][$k].(['grab'=>' +2','grab4'=>' +4'][$k]??'');
         return self::wild($card) ? $words : $deck['suits'][self::suit($card)].' '.$words;
     }
 
     // What a client needs to draw a card: id, suit (-1 wild), kind, value, words.
-    static function describe(string $tone, int $card): array {
-        return ['id'=>$card,'s'=>self::suit($card),'k'=>self::kind($card),'v'=>self::value($card),'n'=>self::label($tone,$card)];
+    static function describe(string $tone, int $card, int $theme=0): array {
+        return ['id'=>$card,'s'=>self::suit($card),'k'=>self::kind($card),'v'=>self::value($card),'n'=>self::label($tone,$card,$theme)];
     }
 
     // --- the table ---
 
-    // A table waiting for players, dealing from one deck.
+    // A table waiting for players, dealing from one deck in a random theme.
     static function lobby(string $tone): array {
-        return ['phase'=>'lobby','tone'=>Decks::known($tone),'hands'=>[],'stock'=>[],'pile'=>[],'colour'=>0,'owed'=>0,
+        return ['phase'=>'lobby','tone'=>Decks::known($tone),'theme'=>Decks::pick($tone),'hands'=>[],'stock'=>[],'pile'=>[],'colour'=>0,'owed'=>0,
             'direction'=>1,'turn'=>0,'drew'=>-1,'exposed'=>-1,'winner'=>-1,'history'=>[],'games'=>0];
     }
 
     // A new game for $players seats: seven cards each, the first number card from the top starts the pile,
-    // and the first turn moves on one seat each game.
+    // and the first turn moves on one seat each game. A rematch changes the theme.
     static function deal(array &$p, int $players): bool {
         if ($players<self::MIN_PLAYERS || $players>self::MAX_PLAYERS || $p['phase']==='play') return false;
+        $theme=Decks::theme($p);
+        if ($p['phase']==='over') $theme=Decks::pick($p['tone'],$theme);
         $stock=self::shuffle(range(0,self::CARDS-1));
         $hands=[];
         for ($s=0;$s<$players;$s++) {
@@ -82,7 +84,7 @@ final class HandsOff {
         while (self::kind($stock[$first])!=='number') $first--;
         $top=$stock[$first];
         array_splice($stock,$first,1);
-        $p=['phase'=>'play','tone'=>$p['tone'],'hands'=>$hands,'stock'=>$stock,'pile'=>[$top],'colour'=>self::suit($top),
+        $p=['phase'=>'play','tone'=>$p['tone'],'theme'=>$theme,'hands'=>$hands,'stock'=>$stock,'pile'=>[$top],'colour'=>self::suit($top),
             'owed'=>0,'direction'=>1,'turn'=>$p['games']%$players,'drew'=>-1,'exposed'=>-1,'winner'=>-1,'history'=>[],
             'games'=>$p['games']+1];
         return true;
@@ -241,10 +243,11 @@ final class HandsOff {
     // One public event in words, with the seats' names.
     static function event(array $p, array $e, array $names): string {
         $who=$names[$e['by']]??'A player';
+        $theme=Decks::theme($p);
         switch ($e['what']) {
             case 'play':
-                $words=self::label($p['tone'],$e['card']);
-                if (self::wild($e['card'])) $words.=' ('.Decks::deck($p['tone'])['suits'][$e['colour']].')';
+                $words=self::label($p['tone'],$e['card'],$theme);
+                if (self::wild($e['card'])) $words.=' ('.Decks::deck($p['tone'],$theme)['suits'][$e['colour']].')';
                 if ($e['n']>0) $words.=', burned '.$e['n'];
                 return "$who played $words.";
             case 'draw': return $e['n']>0 ? "$who drew a card." : "$who could not draw.";

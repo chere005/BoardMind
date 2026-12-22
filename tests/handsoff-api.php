@@ -3,7 +3,7 @@
 // what each seat may see, stale and out-of-turn presses, skipping a player who has gone quiet, the deck
 // switch, leaving the waiting room, old clients, and a whole Vs AI game.
 // Run by tools/test.sh: php tests/handsoff-api.php http://127.0.0.1:<port>/   (the server started with
-// BOARDMIND_SKIP=2 and BOARDMIND_GRACE=0.2, so the waits are short)
+// BOARDMIND_SKIP=2 and BOARDMIND_GRACE=0.2, so the waits are short, and BOARDMIND_THEME=0, the picnic)
 declare(strict_types=1);
 
 $site=$argv[1]??'';
@@ -31,6 +31,7 @@ $v=ask(1,'create',['name'=>'  Ann ','deck'=>'tame']);
 $room=$v['room']??'';
 check('a HandsOff table opens in its waiting room with the creator named',($v['game']??'')==='handsoff' && $v['phase']==='lobby' && $v['seat']===0 && $v['players'][0]['name']==='Ann' && !$v['ready'] && !$v['canStart']);
 check('the waiting room lists the one deck, tame',$v['decks']===['tame'] && $v['tone']==='tame');
+check('the view carries the theme and its title',($v['theme']??null)===0 && $v['title']==='Get rid of your snacks before the picnic ends');
 $old=json_decode((string)file_get_contents($site.'api.php',false,stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\n",
     'content'=>json_encode(['action'=>'join','game'=>'chess','token'=>token(9),'room'=>$room]),'ignore_errors'=>true]])),true);
 check('an older BoardMind is asked to update rather than shown a table it cannot draw',($old['error']??'')==='Update BoardMind to join.');

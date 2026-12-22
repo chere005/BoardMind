@@ -112,7 +112,7 @@ func _table(game := "chess", room := "123456") -> String:
 	return JSON.stringify(data)
 
 # A HandsOff view as the website sends it: n players with long names, this seat holding `cards` cards.
-func _hands_view(phase := "play", n := 4, cards := 7, solo := false) -> Dictionary:
+func _hands_view(phase := "play", n := 4, cards := 7, solo := false, long := false) -> Dictionary:
 	var players := []
 	for k in n:
 		players.append({"name": ["Wilhelmina Fox", "Bartholomew Q", "AI 1", "Maximiliana Z", "Ann", "Bo", "Cy", "Dee"][k], "cards": cards if phase != "lobby" else 0, "turn": phase == "play" and k == 1, "last": phase == "play" and k == 2, "ai": k == 2})
@@ -122,24 +122,29 @@ func _hands_view(phase := "play", n := 4, cards := 7, solo := false) -> Dictiona
 	if phase != "lobby":
 		for k in cards:
 			var id: int = [0, 21, 42, 63, 14, 36, 58, 18, 80, 84, 5, 27, 49, 71, 16, 38, 60, 78, 81, 85][k % 20]
-			var card := _hand_card(id)
+			var card := _hand_card(id, long)
 			card["ok"] = k % 3 == 0
 			hand.append(card)
 	var v := {"game": "handsoff", "room": "123456", "seat": 0, "version": 5, "phase": phase, "ready": n >= 2, "players": players, "turn": 1, "tone": "tame", "decks": ["tame", "sick"], "title": "Get rid of your snacks before the picnic ends", "suits": ["Jam", "Custard", "Pickle", "Jelly"], "result": "Bartholomew Q wins" if phase == "over" else "", "canStart": phase != "play" and n >= 2, "hand": hand, "log": [], "last": [], "max": 8, "solo": solo}
 	if phase != "lobby":
 		v.merge({"top": {"id": 84, "s": -1, "k": "grab4", "v": 0, "n": "Food Fight +4"}, "colour": 2, "owed": 4, "clockwise": false, "stock": 61, "log": ["Maximiliana Z played Food Fight +4 (Pickle), and a long note to see it wrap"]}, true)
+	if long:  # the bakery theme: the longest suit and card names a table can show
+		v.merge({"theme": 4, "title": "Sell your bakes before the shop shuts", "suits": ["Cherry", "Honey", "Lime", "Blueberry"]}, true)
+		if phase != "lobby":
+			v.merge({"top": {"id": 84, "s": -1, "k": "grab4", "v": 0, "n": "Sprinkle Storm +4"}, "log": ["Maximiliana Z played Sprinkle Storm +4 (Blueberry), and a long note to see it wrap"]}, true)
 	if phase == "play":
 		v.merge({"canDraw": false, "drawLabel": "Take 4", "canPass": false, "canCall": false, "catch": {"seat": 2, "name": "AI 1"}, "skipIn": 0.0}, true)
 	return v
 
 # A card as the website describes it, in the tame deck's words.
-func _hand_card(id: int) -> Dictionary:
-	var suits := ["Jam", "Custard", "Pickle", "Jelly"]
+func _hand_card(id: int, long := false) -> Dictionary:
+	var suits := ["Cherry", "Honey", "Lime", "Blueberry"] if long else ["Jam", "Custard", "Pickle", "Jelly"]
 	if id >= 80:
-		return {"id": id, "s": -1, "k": "burn" if id < 84 else "grab4", "v": 0, "n": "Bonfire" if id < 84 else "Food Fight +4"}
+		return {"id": id, "s": -1, "k": "burn" if id < 84 else "grab4", "v": 0, "n": ("Oven Fire" if long else "Bonfire") if id < 84 else ("Sprinkle Storm +4" if long else "Food Fight +4")}
 	var r := id % 20
 	var kind: String = "number" if r < 14 else ["block", "flip", "grab"][(r - 14) / 2]
-	var words: String = str(r / 2 + 1) if kind == "number" else {"block": "Nope", "flip": "Boomerang", "grab": "Splat +2"}[kind]
+	var names := {"block": "Burnt Crust", "flip": "Pancake Flip", "grab": "Crumbs +2"} if long else {"block": "Nope", "flip": "Boomerang", "grab": "Splat +2"}
+	var words: String = str(r / 2 + 1) if kind == "number" else names[kind]
 	return {"id": id, "s": id / 20, "k": kind, "v": r / 2 + 1 if kind == "number" else 0, "n": suits[id / 20] + " " + words}
 
 ## HandsOff in the lobby and at its tables: the game is offered, a damaged view never opens a table, the
@@ -755,6 +760,8 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 	screens["the HandsOff waiting room with one deck"] = _hands_view("lobby", 8).merged({"decks": ["tame"]}, true)
 	screens["the HandsOff table"] = _hands_view("play", 4, 7)
 	screens["the HandsOff table with eight players and a long hand"] = _hands_view("play", 8, 20)
+	screens["the HandsOff table in its longest-worded theme"] = _hands_view("play", 8, 20, false, true)
+	screens["the HandsOff waiting room in its longest-titled theme"] = _hands_view("lobby", 8, 0, false, true).merged({"title": "Get rid of your snacks before the picnic ends"}, true)
 	screens["the HandsOff end"] = _hands_view("over", 8)
 	screens["the HandsOff colour window"] = _hands_view("play", 4, 7)
 	screens["the HandsOff name window"] = _hands_view("lobby", 3)

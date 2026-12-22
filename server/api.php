@@ -192,7 +192,9 @@ function handsoffChange(array &$r, string $action, string $id, array $in): void 
         return;  // pressed on an older view: it no longer applies
     } elseif ($action==='deck') {
         if ($p['phase']!=='play') {
-            $p['tone']=Decks::known($in['deck']??'');
+            $tone=Decks::known($in['deck']??'');
+            if ($tone!==$p['tone']) $p['theme']=Decks::pick($tone);
+            $p['tone']=$tone;
             $ok=true;
         }
     } elseif ($action==='start' || $action==='again') {
@@ -239,19 +241,20 @@ function handsoffView(array $r, string $id, string $code): array {
     $n=count($r['ids']);
     $playing=$p['phase']!=='lobby';
     $live=$p['phase']==='play';
-    $deck=Decks::deck($p['tone']);
+    $theme=Decks::theme($p);
+    $deck=Decks::deck($p['tone'],$theme);
     $players=[];
     foreach ($r['ids'] as $s=>$who) {
         $players[]=['name'=>$r['names'][$s],'cards'=>$playing ? count($p['hands'][$s]??[]) : 0,'turn'=>$live && $s===$p['turn'],
             'last'=>$live && $s===$p['exposed'],'ai'=>isComputer($who)];
     }
     $out=['game'=>'handsoff','room'=>$code,'seat'=>$seat,'version'=>$r['version'],'phase'=>$p['phase'],'ready'=>$n>=2,
-        'players'=>$players,'turn'=>$p['turn'],'tone'=>$p['tone'],'decks'=>array_keys(Decks::ALL),'title'=>$deck['title'],
+        'players'=>$players,'turn'=>$p['turn'],'tone'=>$p['tone'],'theme'=>$theme,'decks'=>array_keys(Decks::ALL),'title'=>$deck['title'],
         'suits'=>$deck['suits'],'result'=>$r['result'],'canStart'=>!$live && $n>=HandsOff::MIN_PLAYERS,'hand'=>[],'log'=>[],
         'last'=>[],'max'=>HandsOff::MAX_PLAYERS];
     if (!$playing) return $out;
-    $out['hand']=array_map(fn(int $c): array => HandsOff::describe($p['tone'],$c)+['ok'=>HandsOff::canPlay($p,$seat,$c)],$p['hands'][$seat]??[]);
-    $out['top']=HandsOff::describe($p['tone'],end($p['pile']));
+    $out['hand']=array_map(fn(int $c): array => HandsOff::describe($p['tone'],$c,$theme)+['ok'=>HandsOff::canPlay($p,$seat,$c)],$p['hands'][$seat]??[]);
+    $out['top']=HandsOff::describe($p['tone'],end($p['pile']),$theme);
     $out['colour']=$p['colour'];
     $out['owed']=$p['owed'];
     $out['clockwise']=$p['direction']>0;

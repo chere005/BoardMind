@@ -9,6 +9,7 @@ require __DIR__.'/../server/backgammon.php';
 require __DIR__.'/../server/computer.php';
 require __DIR__.'/../server/handsoff.php';
 
+putenv('BOARDMIND_THEME=0');  // the picnic, whose words the checks below use
 $failed=0;
 function check(string $label, bool $ok): void {
     global $failed;
@@ -77,18 +78,75 @@ $children='/\b(kids?|child|children|babys?|babies|teens?|teenagers?|toddlers?|sc
 $rude='/\b(sex|drugs?|cocaine|blood|gore|fuck\w*|shit\w*|damn\w*|weed|piss)\b/';
 $marks=['u'.'no','cl'.'ue','cl'.'ue'.'do','jack'.'box','pie'.' face'];  // other games' names, kept out of the source as words
 $borrowed='/\b('.implode('|',$marks).'|wild|skip|reverse|draw)\b/';
+$shared=['title'=>[],'suit'=>[],'action name'=>[]];
 foreach (array_keys(Decks::ALL) as $tone) {
-    $deck=Decks::deck($tone);
-    $names=array_values(array_unique(array_map(fn(int $c): string => HandsOff::label($tone,$c),range(0,87))));
-    $words=strtolower(implode(' ',$deck['suits']).' '.implode(' ',$names).' '.$deck['title']);
-    check("HandsOff $tone: four different suits, a title and 42 different card names",count($deck['suits'])===4 && count(array_unique($deck['suits']))===4 && $deck['title']!=='' && count($names)===42);
-    check("HandsOff $tone: nothing about children".($tone==='tame'?', sex, drugs, gore or swearing':''),!preg_match($children,$words) && ($tone!=='tame' || !preg_match($rude,$words)));
-    check("HandsOff $tone: no trademark and no card name from another game",!preg_match($borrowed,$words));
+    for ($theme=0;$theme<Decks::themes($tone);$theme++) {
+        $deck=Decks::deck($tone,$theme);
+        $shared['title'][]=$deck['title'];
+        array_push($shared['suit'],...$deck['suits']);
+        array_push($shared['action name'],...array_values($deck['names']));
+        $names=array_values(array_unique(array_map(fn(int $c): string => HandsOff::label($tone,$c,$theme),range(0,87))));
+        $words=strtolower(implode(' ',$deck['suits']).' '.implode(' ',$names).' '.$deck['title']);
+        check("HandsOff $tone $theme: four different suits, a title and 42 different card names",count($deck['suits'])===4 && count(array_unique($deck['suits']))===4 && $deck['title']!=='' && count($names)===42);
+        $kinds=array_keys($deck['names']);
+        sort($kinds);
+        $plain=fn($w): bool => is_string($w) && $w!=='' && trim($w)===$w;
+        check("HandsOff $tone $theme: a name for each of the five action cards, and suits of one word each",$kinds===['block','burn','flip','grab','grab4'] && count(array_filter($deck['names'],$plain))===5 && count(array_filter($deck['suits'],fn($w): bool => $plain($w) && !str_contains($w,' ')))===4);
+        check("HandsOff $tone $theme: nothing about children".($tone==='tame'?', sex, drugs, gore or swearing':''),!preg_match($children,$words) && ($tone!=='tame' || !preg_match($rude,$words)));
+        check("HandsOff $tone $theme: no trademark and no card name from another game",!preg_match($borrowed,$words));
+    }
 }
+foreach ($shared as $what=>$all) check("no two themes share a $what",count($all)===count(array_unique($all)));
+check('tame has six themes, the picnic first, and a theme it lacks is the picnic',Decks::themes('tame')===6 && Decks::deck('tame')['suits'][0]==='Jam' && Decks::deck('tame',6)===Decks::deck('tame') && Decks::deck('tame',-1)===Decks::deck('tame'));
+check('a saved table reads as its theme, and as the picnic without one, with one the deck lacks or with a damaged one',Decks::theme(['tone'=>'tame','theme'=>3])===3 && Decks::theme(['tone'=>'tame'])===0 && Decks::theme(['tone'=>'tame','theme'=>6])===0 && Decks::theme(['tone'=>'tame','theme'=>-1])===0 && Decks::theme(['tone'=>'tame','theme'=>'3'])===0 && Decks::theme(['tone'=>'tame','theme'=>[]])===0 && Decks::theme(['theme'=>2])===2);
 check('only the tame deck ships, and a saved sick choice falls back to it',array_keys(Decks::ALL)===['tame'] && Decks::known('sick')==='tame');
 check('tame is the default and an unknown deck falls back to it',Decks::known('nope')==='tame' && Decks::known(null)==='tame' && HandsOff::lobby('x')['tone']==='tame');
 check('a card reads in words',HandsOff::label('tame',num(0,5))==='Jam 5' && HandsOff::label('tame',grb(1))==='Custard Splat +2' && HandsOff::label('tame',gr4())==='Food Fight +4' && HandsOff::label('tame',brn())==='Bonfire');
 check('a card is described for drawing',HandsOff::describe('tame',num(1,3))===['id'=>num(1,3),'s'=>1,'k'=>'number','v'=>3,'n'=>'Custard 3']);
+
+// --- themes ---
+check('BOARDMIND_THEME pins the theme',Decks::pick('tame')===0 && Decks::pick('tame',0)===0);
+putenv('BOARDMIND_THEME=4');
+check('to whichever number it is set',Decks::pick('tame')===4 && HandsOff::lobby('tame')['theme']===4);
+putenv('BOARDMIND_THEME');
+$seen=[];
+$other=[];
+for ($i=0;$i<600;$i++) {
+    $seen[Decks::pick('tame')]=true;
+    $other[Decks::pick('tame',2)]=true;
+}
+ksort($seen);
+ksort($other);
+check('unpinned, every theme comes up',array_keys($seen)===[0,1,2,3,4,5]);
+check('and never the one excluded',array_keys($other)===[0,1,3,4,5]);
+$kept=true;
+$changed=true;
+for ($i=0;$i<50;$i++) {
+    $p=HandsOff::lobby('tame');
+    $theme=$p['theme'];
+    HandsOff::seat($p);
+    HandsOff::seat($p);
+    HandsOff::deal($p,2);
+    $kept=$kept && $p['theme']===$theme;
+    $p['phase']='over';
+    HandsOff::deal($p,2);
+    $changed=$changed && $p['theme']!==$theme && $p['theme']>=0 && $p['theme']<6;
+}
+check("the first deal keeps the waiting room's theme",$kept);
+check('a rematch changes it',$changed);
+putenv('BOARDMIND_THEME=0');
+$p=fixed([[brn(),num(2,1),num(2,2)],[num(0,1)]],num(0,3));
+HandsOff::play($p,0,brn(),2);
+$old=$p;
+unset($old['theme']);
+check('a position without a theme reads as theme 0',HandsOff::event($old,lastEvent($old),['Ann','Bo'])==='Ann played Bonfire (Pickle), burned 2.');
+$p['theme']=1;
+check("a theme's words are used in the log and on the cards",HandsOff::event($p,lastEvent($p),['Ann','Bo'])==='Ann played Compost Heap (Cabbage), burned 2.' && HandsOff::describe('tame',num(1,3),1)['n']==='Marigold 3');
+$old['phase']='over';
+putenv('BOARDMIND_THEME');
+HandsOff::deal($old,2);
+check('and its rematch leaves theme 0',$old['theme']>0);
+putenv('BOARDMIND_THEME=0');
 
 // --- dealing and seats ---
 $good=true;
