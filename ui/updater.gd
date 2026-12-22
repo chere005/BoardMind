@@ -76,7 +76,6 @@ func _ready() -> void:
 		timer.start()
 		get_tree().create_timer(3.0).timeout.connect(check)
 
-## Fetches the feed; returns the offer ({} = none) and shows the bar when there is one.
 func _step() -> void:
 	if due(Time.get_unix_time_from_system()):
 		check()
@@ -84,6 +83,7 @@ func _step() -> void:
 func due(now: float) -> bool:
 	return absf(now - _checked_at) >= INTERVAL
 
+## Fetches the feed; returns the offer ({} = none) and shows the bar when there is one.
 func check() -> Dictionary:
 	if _busy or not UpdateCheck.supported(os_name):
 		return {}

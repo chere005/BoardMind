@@ -68,12 +68,6 @@ func _feed(version: String, names: Array, base := "https://seancheren.com/boardm
 	return JSON.stringify({"tag_name": version, "published_at": "2026-12-18T00:00:00Z", "assets": assets})
 
 func _pure() -> void:
-	# The repeat goes by the clock: timers stop while the computer sleeps.
-	var clock: Node = Updater.new()
-	var start := Time.get_unix_time_from_system()
-	_check("no check is due just after launch", not clock.due(start + Updater.STEP))
-	_check("a check is due six hours later", clock.due(start + Updater.INTERVAL + 1.0))
-	clock.free()
 	_check("compare: numeric, not textual", UpdateCheck.compare("0.9.0", "0.10.0") == -1 and UpdateCheck.compare("0.6.0", "0.6.0") == 0 and UpdateCheck.compare("1.0.0", "0.99.9") == 1)
 	_check("compare: missing parts are zero", UpdateCheck.compare("1.2", "1.2.0") == 0 and UpdateCheck.compare("1.2.1", "1.2") == 1)
 	_check("compare: junk never counts as newer", not UpdateCheck.newer("abc", "0.6.0") and not UpdateCheck.newer("0.7.0", "") and not UpdateCheck.newer("0.7.0-beta", "0.6.0"))
@@ -262,8 +256,13 @@ func _loopback() -> void:
 	# 2. the same version: nothing
 	_publish(base, "0.6.0", setup, hex, pair[0])
 	up = _updater(base)
+	up._checked_at = 0.0
 	o = await up.check()
 	_check("loopback: the running version is not offered", o.is_empty() and not up._bar.visible)
+	# The repeat goes by the clock: timers stop while the computer sleeps.
+	var now := Time.get_unix_time_from_system()
+	_check("clock: a check restarts it, so none is due a step later", not up.due(now + Updater.STEP))
+	_check("clock: a check is due six hours later", up.due(now + Updater.INTERVAL + 1.0))
 	up.queue_free()
 
 	# 3. signed by another key
