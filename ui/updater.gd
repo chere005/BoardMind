@@ -11,6 +11,7 @@
 ## again (nothing is replaced unless every new file was staged). Never on web or iOS. Never blocks play.
 extends Control
 
+signal refreshed  ## the offer, message or bar may have changed (the Info screen redraws)
 signal checked(offer: Dictionary)  ## after every check; {} = nothing to offer
 signal verified(path: String)  ## the asset is downloaded and verified
 signal failed(message: String)
@@ -30,6 +31,7 @@ var launch := true  ## false: stop after the asset is verified (tests)
 var offer := {}
 var table_open := false  ## App sets it: a table is on screen, so Install waits (a game is never dropped)
 var message := ""
+var outcome := &""  ## the last check: &"" (none yet), &"checking", &"offer", &"current" (nothing newer) or &"failed"
 var _loose := false  ## the feed came from the environment: plain http on loopback is accepted
 var _hidden := false  ## "Later": no bar until the next launch
 var _busy := false
@@ -88,18 +90,53 @@ func check() -> Dictionary:
 	if _busy or not UpdateCheck.supported(os_name):
 		return {}
 	_busy = true
+	outcome = &"checking"
 	_checked_at = Time.get_unix_time_from_system()
 	var r := await _fetch(feed, "", true)
 	_busy = false
 	offer = {}
+	outcome = &"failed"
 	if r.get("ok", false):
-		offer = UpdateCheck.offer(UpdateCheck.parse_feed(r["body"].get_string_from_utf8()), running, os_name, arch)
+		var data := UpdateCheck.parse_feed(r["body"].get_string_from_utf8())
+		offer = UpdateCheck.offer(data, running, os_name, arch)
+		if not data.is_empty() and not UpdateCheck.newer(data["version"], running):
+			outcome = &"current"
 		if not offer.is_empty() and not (_url_ok(offer["url"]) and _url_ok(offer["sums_url"]) and _url_ok(offer["sig_url"])):
 			offer = {}
+	if not offer.is_empty():
+		outcome = &"offer"
 	message = ""
 	_refresh()
 	checked.emit(offer)
 	return offer
+
+## The update button on the Info screen: only in the Mac and Windows desktop apps that update themselves.
+func has_button() -> bool:
+	return UpdateCheck.button(os_name)
+
+## What that button says; `asked`: it was pressed since the screen opened.
+func button_label(asked: bool) -> String:
+	if not offer.is_empty():
+		return message if _busy and message != "" else "Update to %s" % offer["version"]
+	if asked:
+		match outcome:
+			&"checking": return "Checking…"
+			&"current": return "Up to date"
+			&"failed": return "Could not check. Try again"
+	return "Check for updates"
+
+## The button is pressed: install what was found, else check now. The bar shows again even after Later.
+func press_button() -> void:
+	_hidden = false
+	_refresh()
+	if offer.is_empty():
+		check()
+	else:
+		install()
+
+## Room the bar takes at the bottom of the window (0: it is not shown).
+func bar_room() -> float:
+	return size.y - _bar.position.y if _bar.visible else 0.0
 
 func hide_until_next_launch() -> void:
 	if not _busy:
@@ -317,6 +354,7 @@ func _refresh() -> void:
 	if _color(&"background") != _styled:
 		_restyle()
 	_place()
+	refreshed.emit()
 
 ## A role of the App palette (BoardMind has no Style class; App.colors holds the roles).
 func _color(role: StringName) -> Color:

@@ -78,7 +78,8 @@ for arch in x86_64 arm64; do
     && LC_ALL=C grep -aq 'data/update-key.pub.pem' "build/linux-$arch/BoardMind" || { echo "linux-$arch has no game pck" >&2; exit 1; }
 done
 # Licence requires notices in every build.
-"$godot" --headless --path . -s tools/notices.gd > build/web/COPYRIGHT.txt
+"$godot" --headless --path . -s tools/notices.gd -- "$PWD/build/web/COPYRIGHT.txt"
+grep -Fq "SIL OPEN FONT LICENSE" build/web/COPYRIGHT.txt
 cp build/web/COPYRIGHT.txt "$app/Contents/Resources/"
 cp server/*.php build/web/
 # Universal template; check both archs.

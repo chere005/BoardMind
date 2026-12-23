@@ -223,6 +223,38 @@ func _wait(signals: Array) -> Dictionary:
 	while state["which"] == "timeout" and Time.get_ticks_msec() - t < 20000:
 		await process_frame
 	return state
+# The button behind the ⓘ: Mac and Windows only; it tells a finished check from a failed one.
+func _button(base: String, pair: Array) -> void:
+	var up := _updater(base)
+	for os in ["Windows", "macOS"]:
+		up.os_name = os
+		_check("button: %s has it" % os, up.has_button())
+	for os in ["Linux", "Web", "iOS", "Android"]:
+		up.os_name = os
+		_check("button: %s has none" % os, not up.has_button())
+	up.os_name = "Windows"
+	_check("button: it starts as Check for updates", up.button_label(false) == "Check for updates" and up.button_label(true) == "Check for updates")
+	_publish(base, "0.6.0", "MZ".to_utf8_buffer(), "a".repeat(64), pair[0])
+	up.press_button()
+	_check("button: it says when it is checking", up.button_label(true) == "Checking…")
+	await _wait([up.checked])
+	_check("button: nothing newer reads Up to date, and only once pressed", up.button_label(true) == "Up to date" and up.button_label(false) == "Check for updates" and not up._bar.visible)
+	_routes = {}
+	up.press_button()
+	await _wait([up.checked])
+	_check("button: a failed check does not read Up to date", up.button_label(true) == "Could not check. Try again")
+	_publish(base, "9.9.0", "MZ".to_utf8_buffer(), "a".repeat(64), pair[0])
+	up.press_button()
+	await _wait([up.checked])
+	up.hide_until_next_launch()
+	_check("button: a found version stays offered after Later", up.button_label(false) == "Update to 9.9.0" and not up._bar.visible)
+	up.press_button()
+	_check("button: pressing it again installs and shows the bar", up._busy and up._bar.visible and up.button_label(true) == "Downloading 9.9.0")
+	await _wait([up.verified, up.failed])
+	up.queue_free()
+	await process_frame
+	Updater.wipe(_dir.path_join("dl"))
+
 func _loopback() -> void:
 	await process_frame  # the tree must be running to host nodes
 	var base := _listen()
@@ -234,6 +266,7 @@ func _loopback() -> void:
 	UpdateCheck.key_override = pair[1]
 	var setup := ("MZ setup " + "x".repeat(70000)).to_utf8_buffer()
 	var hex := _hex(setup)
+	await _button(base, pair)
 
 	# 1. a good release: found, signed, hashed, downloaded
 	_publish(base, "0.7.0", setup, hex, pair[0])

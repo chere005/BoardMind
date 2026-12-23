@@ -39,6 +39,7 @@ func _initialize() -> void:
 	for size in [Vector2i(393, 852), Vector2i(852, 393), Vector2i(768, 1024), Vector2i(1280, 800), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1024, 600), Vector2i(340, 500)]:
 		root.size = size
 		await _screen_fit(size)
+		await _info(size)
 	# phones on their side and upright, with the notch and home bar taken off (headless has no safe area)
 	for phone in [[Vector2i(852, 393), Rect2(59, 0, 734, 372)], [Vector2i(844, 390), Rect2(47, 0, 750, 369)], [Vector2i(667, 375), Rect2(0, 0, 667, 375)], [Vector2i(393, 852), Rect2(0, 59, 393, 759)]]:
 		root.size = phone[0]
@@ -742,6 +743,54 @@ func _difficulty(size: Vector2i, port: int) -> void:
 	_write(_seat, "[lobby]\nskill=7\n".to_utf8_buffer())
 	app = await _open(port)
 	_check(where + "a saved strength out of range falls back to Medium", app.net.skill == 1)
+	await _close(app)
+	DirAccess.remove_absolute(_seat)
+
+# The ⓘ opens Info: its actions fit, only Support leaves the app, Attribution shows every notice, Escape steps back.
+func _info(size: Vector2i) -> void:
+	var where := "at %dx%d: " % [size.x, size.y]
+	DirAccess.remove_absolute(_seat)
+	var app := await _open()
+	var home: Control = app
+	var screen: Control = app.get_node("Info")
+	var window: Rect2 = app.area
+	var target: Rect2 = app.hits["info"]
+	var opened: Array[String] = []
+	screen.open_link = func(url: String) -> void: opened.append(url)
+	_check(where + "the ⓘ is touch size, inside the window and off the games", window.encloses(target) and target.size.x >= minf(40, 0.11 * size.x) and app.hits.keys().all(func(id: String) -> bool: return id == "info" or not target.intersects(app.hits[id])))
+	_click(home, target.get_center())
+	await process_frame
+	await process_frame
+	_check(where + "the ⓘ opens Info, the notices not built yet", screen.visible and not screen._built)
+	_check(where + "Info lists the update button first where this build has one", screen.actions() == (["update"] if screen.updater.has_button() else []) + ["Support", "Attribution"])
+	for with_button in [true, false]:
+		var up: Node = screen.updater
+		if not with_button:
+			screen.updater = null
+		var rects := range(screen.actions().size()).map(func(i: int) -> Rect2: return screen.action_rect(i))
+		_check(where + "Info's buttons fit, clear of the back button and touch size (%s)" % [screen.actions()], rects.all(func(r: Rect2) -> bool: return screen.body_rect().encloses(r) and r.size.y >= 40.0) and rects[0].position.y - 1.24 * rects[0].size.y >= screen.back_rect().get_center().y)
+		if not with_button:
+			screen.updater = up
+	_click(screen, screen.action_rect(screen.actions().find("Support")).get_center())
+	_check(where + "Support opens its page", opened == ["https://seancheren.com/support/"])
+	_click(screen, screen.action_rect(screen.actions().find("Attribution")).get_center())
+	await process_frame
+	await process_frame
+	var text := "\n".join(screen._labels.map(func(l: Label) -> String: return l.text))
+	_check(where + "Attribution shows the app's, Godot's, the font's and the other notices", screen._scroll.visible and text.begins_with("BoardMind" + " © ") and ["Godot Engine", "SIL OPEN FONT LICENSE", "Reserved Font Name", "Mozilla CA certificates", "FreeType"].all(func(s: String) -> bool: return text.contains(s)) and text.length() > 50000)
+	_check(where + "every licence file is in the notices", ["res://fonts/OFL.txt", "res://data/LICENSE-web.txt", "res://data/LICENSE-cereal.txt"].all(func(f: String) -> bool: return FileAccess.get_file_as_string(f).length() > 500 and Notices.text(true).contains(FileAccess.get_file_as_string(f))))
+	_key(KEY_PAGEDOWN)
+	await process_frame
+	_check(where + "PageDown scrolls the notices", screen.scrolled() > 0)
+	_key(KEY_ESCAPE)
+	_check(where + "Escape returns to Info", screen.visible and not screen._scroll.visible)
+	_key(KEY_ESCAPE)
+	_check(where + "Escape leaves Info", not screen.visible and home.visible)
+	_click(app, target.get_center())
+	app.net.view = JSON.parse_string(_table())
+	app.net.changed.emit()
+	_check(where + "a table that opens closes Info", not screen.visible)
+	app.net.view = {}
 	await _close(app)
 	DirAccess.remove_absolute(_seat)
 
