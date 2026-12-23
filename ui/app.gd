@@ -465,7 +465,7 @@ func _info_button() -> void:
 	var px := 0.36*side
 	var ink: Color = colors.accent if _hover_id == "info" else colors["text-muted"]
 	var drawn := extent  # the lobby's own size, without its corner button
-	draw_arc(c,0.62*px,0,TAU,48,ink,maxf(1.0,0.09*px),true)
+	draw_arc(c,0.62*px,0,TAU,48,ink,stroke(0.09*px),true)
 	_text(c,"i",0.9*px,ink,side,true)
 	extent = drawn
 

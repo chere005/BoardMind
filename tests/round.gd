@@ -3,7 +3,8 @@
 ## tools/round-check/godot/round_check.gd), which tools/round-check.sh then measures. It fails when an outline on
 ## a curve is under 2 pixels of the screen, a curve has hard steps or a bitmap is stretched.
 ## Scenes: the lobby (and vs AI), the code window, each game's table, the resign question, the promotion window,
-## the move list, a draw offer, HandsOff's waiting room, table, end, colour window and name window.
+## the move list, a draw offer, HandsOff's waiting room, table, end, colour window and name window, and the info
+## screen (with an update found, and the licence notices).
 ## Run through tools/round-check.sh, which keeps the window off-screen and unfocusable. No website: the views are
 ## made here, as tests/launch.gd makes them. seat.cfg goes to the cache folder, never to user://.
 extends SceneTree
@@ -45,18 +46,43 @@ func _initialize() -> void:
 				app.moves_open = label == "chess-moves"
 				app.net.solo = label == "lobby-ai"
 				app.queue_redraw()
-				for k in 3:
-					await process_frame
-				var found: Dictionary = await _rc.shoot(self, "%s-%s-%s" % [run["label"], "dark" if dark else "light", label], App.rounds, [])
-				_seen.merge(found["sites"])
-				_shots += 1
+				await _shot("%s-%s-%s" % [run["label"], "dark" if dark else "light", label])
 			app.net.view = {}
 			app.dialog = ""
+			await _info(app, "%s-%s" % [run["label"], "dark" if dark else "light"])
 		app.queue_free()
 		await process_frame
 	DirAccess.remove_absolute(_seat)
 	print("round check: %d shots, %d drawing lines seen" % [_shots, _seen.size()])
 	quit()
+
+# The info screen behind the ⓘ as the Mac and Windows apps show it: Check for updates first, a button under the
+# pointer, an update found (its bar at the bottom), and the licence notices. Nothing is fetched.
+func _info(app: Control, tag: String) -> void:
+	var screen: Control = app.get_node("Info")
+	var updater: Control = app.get_node("Updater")
+	updater.os_name = "macOS"
+	updater.table_open = false
+	screen.show()
+	screen._focus = 0
+	await _shot(tag + "-info")
+	updater.offer = {"version": "99.0.0"}
+	updater.refresh()
+	screen._focus = -1
+	await _shot(tag + "-info-update")
+	updater.offer = {}
+	updater.refresh()
+	screen._set_reading(true)
+	await _shot(tag + "-info-notices")
+	screen.hide()
+	updater.os_name = "round-check"
+
+func _shot(label: String) -> void:
+	for k in 3:
+		await process_frame
+	var found: Dictionary = await _rc.shoot(self, label, App.rounds, [])
+	_seen.merge(found["sites"])
+	_shots += 1
 
 # Every screen's view, as the website sends it (tests/launch.gd's samples).
 func _screens() -> Dictionary:

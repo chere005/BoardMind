@@ -217,6 +217,8 @@ func scrolled() -> int:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), app.colors.background)
+	if app.rounds is Array:  # the check: the lobby under this screen is not on show
+		app.rounds.append({"item": self, "rect": Rect2(Vector2.ZERO, size), "r": 0.0, "stroke": 0.0, "stroke_color": Color.TRANSPARENT, "shadow": 0.0, "stack": get_stack()})
 	var bar := back_rect().end.y
 	var px := _px(&"label")
 	_say(back_rect().get_center(), _back_label(), px, app.colors.link, INF, app.font)
