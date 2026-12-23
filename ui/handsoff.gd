@@ -161,7 +161,8 @@ func card(r: Rect2, face: Dictionary, dim: bool) -> void:
 	var tint := ink(suit)
 	var small := minf(r.size.x, r.size.y)
 	app._box(r, c.ivory, small*0.12, tint, null, small*0.04)
-	app._box(r.grow(-small*0.06), Color.TRANSPARENT, small*0.08, Color(tint, 0.55))
+	if small*0.06 >= 2.0*app.RING:  # the inner rim, where it stands clear of the card's own outline: on a small card the two would join
+		app._box(r.grow(-small*0.06), Color.TRANSPARENT, small*0.08, Color(tint, 0.55))
 	var words: String = face.n
 	var centre := r.get_center()
 	if face.k == "number":

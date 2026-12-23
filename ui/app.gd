@@ -187,18 +187,56 @@ func _refresh() -> void:
 		_close_moves()
 	queue_redraw()
 
+## The least width of an outline on a curve, in pixels of the screen: a thinner anti-aliased line breaks into
+## steps on a rounded corner. A window pixel is a screen pixel here (stretch off, hidpi on).
+const RING := 2.0
+## The rounded-corner check (tests/round.gd): a list that takes every rounded shape as it is drawn, and no shadows,
+## which the meter would read as a soft edge. Never set by the app.
+static var rounds: Variant = null
+static var shots := false
+static var screen_scale := 0.0  ## tests: the display scale to lay out for (0: the screen's)
+
+## A drawn line's width: w, but never under RING.
+static func stroke(w: float) -> float:
+	return maxf(RING,w)
+
+## A filled circle, anti-aliased.
+func _disc(at: Vector2, radius: float, ink: Color) -> void:
+	draw_circle(at,radius,ink,true,-1,true)
+	_note_circle(at,radius,0.0,ink)
+
+## A circle's outline, its line centred on `radius`: anti-aliased, RING wide or more.
+func _ring(at: Vector2, radius: float, ink: Color, width: float) -> void:
+	var w := stroke(width)
+	draw_circle(at,radius,ink,false,w,true)
+	_note_circle(at,radius+w/2,w,ink)
+
+func _note_circle(at: Vector2, outer: float, w: float, ink: Color) -> void:
+	if rounds is Array:
+		rounds.append({"item": self, "rect": Rect2(at-Vector2.ONE*outer,Vector2.ONE*2*outer), "r": outer, "stroke": w, "stroke_color": ink, "shadow": 0.0, "stack": get_stack().slice(2)})
+
 func _box(r: Rect2, color: Color, radius: float, edge := Color.TRANSPARENT, canvas: CanvasItem = null, lift := 0.0) -> void:
+	var item: CanvasItem = canvas if canvas else self
+	var t := item.get_global_transform_with_canvas()
+	if item is Control and get_viewport().gui_snap_controls_to_pixels:
+		t.origin = t.origin.round()  # Godot draws a Control from a whole pixel, wherever its layout put it
+	if is_equal_approx(t.x.x,1.0) and is_equal_approx(t.y.y,1.0) and is_zero_approx(t.x.y) and is_zero_approx(t.y.x):
+		# on whole pixels of the screen, so an outline is not spread thin over the two beside each edge
+		var a := (r.position+t.origin).round()-t.origin
+		r = Rect2(a,(r.end+t.origin).round()-t.origin-a)
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
 	style.set_corner_radius_all(roundi(minf(radius,0.5*minf(r.size.x,r.size.y))))
-	style.corner_detail = clampi(ceili(radius/2),6,20)
-	style.set_border_width_all(1 if edge.a > 0 else 0)
+	style.corner_detail = clampi(ceili(radius/2),8,20)
+	style.set_border_width_all((ceili(RING) if radius > 0 else 1) if edge.a > 0 else 0)
 	style.border_color = edge
-	if lift > 0:
+	if lift > 0 and not shots:
 		style.shadow_color = Color(colors.frame, 0.13)
 		style.shadow_size = ceili(lift)
 		style.shadow_offset = Vector2.DOWN * lift * 0.45
-	(canvas if canvas else self).draw_style_box(style,r)
+	item.draw_style_box(style,r)
+	if rounds is Array:
+		rounds.append({"item": item, "rect": r, "r": float(style.corner_radius_top_left), "stroke": float(style.border_width_left), "stroke_color": edge, "shadow": 0.0 if shots else lift, "stack": get_stack().slice(1)})
 	if not canvas:
 		_reach(r)
 
@@ -264,7 +302,7 @@ func _chevron(at: Vector2, size: float, way: int, ink: Color) -> void:
 		points = PackedVector2Array([at-a,at-tip,at-b])
 	elif way == -1:
 		points = PackedVector2Array([at+Vector2(0.25,-0.5)*size,at+Vector2(-0.25,0)*size,at+Vector2(0.25,0.5)*size])
-	draw_polyline(points,ink,maxf(1.0,size*0.17),true)
+	draw_polyline(points,ink,stroke(size*0.17),true)
 
 ## A rounded pill on the table's top rows: anchored at its left (align -1) or right (align 1) edge.
 ## parts: [[text, strong, ink], ...]; chevron -1 goes before the text, 1 or 2 after it.
@@ -336,6 +374,8 @@ func _draw() -> void:
 
 ## Pixels per point of the screen (2 on a Retina Mac, 3 on most iPhones); 1 where Godot does not know it.
 func _points() -> float:
+	if screen_scale > 0:
+		return screen_scale
 	if DisplayServer.get_name() == "headless":
 		return 1.0
 	return maxf(1.0,DisplayServer.screen_get_scale())
@@ -635,7 +675,8 @@ func _status(v: Dictionary, at: Vector2, width: float) -> void:
 		var badge := floorf(12*u*f) if f < 1.0 else 12*u
 		var w := _measure("Check",badge,true)+16*u*f
 		var r := Rect2(Vector2(x+10*u*f,at.y-11*u*f),Vector2(w,22*u*f))
-		_box(r,Color(colors.danger,0.13),11*u*f,Color(colors.danger,0.55))
+		# mixed, not see-through: a pill's two curves lap where they meet, a bright dot at each end in Godot 4.6
+		_box(r,colors.background.lerp(colors.danger,0.13),11*u*f,colors.background.lerp(colors.danger,0.55))
 		_text(r.get_center(),"Check",badge,colors.danger,w,true)
 		x = r.end.x
 	status_end = x
@@ -660,7 +701,7 @@ func _status_lines(st: Dictionary, x: float, y: float, room: float) -> void:
 		var b := floorf(11*u*k) if k < 1.0 else 11*u
 		var w := _measure("Check",b,true)+14*u*k
 		var r := Rect2(Vector2(end+8*u*k,y-9*u-9*u*k),Vector2(w,18*u*k))
-		_box(r,Color(colors.danger,0.13),9*u*k,Color(colors.danger,0.55))
+		_box(r,colors.background.lerp(colors.danger,0.13),9*u*k,colors.background.lerp(colors.danger,0.55))
 		_text(r.get_center(),"Check",b,colors.danger,w,true)
 		end = r.end.x
 	status_end = maxf(end,low)
@@ -752,9 +793,11 @@ func _moves_panel(v: Dictionary) -> void:
 	card.set_corner_radius_all(roundi(14*u))
 	card.set_border_width_all(0)
 	card.shadow_color = Color(0,0,0,0.22)
-	card.shadow_size = roundi(14*u)
+	card.shadow_size = 0 if shots else roundi(14*u)
 	card.shadow_offset = Vector2(0,4*u)
 	draw_style_box(card,moves_rect)
+	if rounds is Array:
+		rounds.append({"item": self, "rect": moves_rect, "r": float(card.corner_radius_top_left), "stroke": 0.0, "stroke_color": Color.TRANSPARENT, "shadow": float(card.shadow_size), "stack": get_stack()})
 	_moves_view.position = moves_rect.position+Vector2(1,MOVE_PAD*u)
 	_moves_view.size = Vector2(w-2,view_h)
 	_moves_view.queue_redraw()
@@ -909,7 +952,10 @@ func _board(v: Dictionary) -> void:
 		if p != "." and not (dragging and drag == i):
 			_piece(p,r.get_center(),s*0.94)
 		if i in targets:
-			draw_circle(r.get_center(),s*(0.115 if p == "." else 0.44),ink,p == ".", -1.0 if p == "." else s*0.065,true)
+			if p == ".":
+				_disc(r.get_center(),s*0.115,ink)
+			else:
+				_ring(r.get_center(),s*0.44,ink,s*0.065)
 	if dragging and drag >= 0:
 		_piece(v.board[drag],pointer,s*1.14)
 
@@ -936,6 +982,8 @@ func _style_name_edit() -> void:
 func _modal() -> void:
 	hits.clear()
 	draw_rect(area,Color(colors.background,0.85))
+	if rounds is Array:  # the check: what lies under the dimmed table is not on show
+		rounds.append({"item": self, "rect": area, "r": 0.0, "stroke": 0.0, "stroke_color": Color.TRANSPARENT, "shadow": 0.0, "stack": get_stack()})
 	var table_u := u
 	var m := area.get_center()
 	var h: float = {"join": 466, "colour": 300, "name": 240}.get(dialog,210)
@@ -956,7 +1004,7 @@ func _modal() -> void:
 		for k in 4:
 			var at := m+Vector2((k%2-0.5)*150,(k/2)*64-48)*u
 			_button("colour%d" % k,str(net.view.suits[k]),at,142*u,56*u)
-			draw_circle(at-Vector2(55,0)*u,8*u,hands.ink(k,colors.background.get_luminance() < 0.5),true,-1,true)
+			_disc(at-Vector2(55,0)*u,8*u,hands.ink(k,colors.background.get_luminance() < 0.5))
 		_button("cancel","Cancel",m+Vector2(0,100)*u,152*u,44*u)
 	elif dialog == "name":
 		_text(m-Vector2(0,82*u),"Your name",23*u,colors.text,302*u,true)

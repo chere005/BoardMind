@@ -12,17 +12,20 @@ func _init(screen: Control) -> void:
 func _token(at: Vector2, radius: float, white: bool, label := "") -> void:
 	var face: Color = c.ivory if white else c.ebony
 	var edge: Color = c.ebony if white else c.ivory
-	app.draw_circle(at+Vector2.DOWN*radius*0.14,radius,c.well)
-	app.draw_circle(at,radius,face,true,-1,true)
-	app.draw_circle(at,radius*0.92,edge,false,radius*0.07,true)
+	app.draw_circle(at+Vector2.DOWN*radius*0.14,radius,c.well,true,-1,true)
+	var rim: float = app.stroke(radius*0.07)
+	app.draw_circle(at,radius-rim/2,face,true,-1,true)
+	app._ring(at,radius-rim/2,edge,rim)  # at the very edge: a sliver of the face outside it would be a line too thin to be smooth
 	app.draw_circle(at,radius*0.76,face.darkened(0.15),true,-1,true)
-	app.draw_arc(at,radius*0.79,PI,TAU,18,Color(c.ivory,0.55),radius*0.08,true)
+	var gleam: float = app.stroke(radius*0.08)
+	if radius*0.21-rim-gleam/2 >= 1.5:  # where it stands clear of the rim: on a small checker the two would run together
+		app.draw_arc(at,radius*0.79,PI,TAU,clampi(ceili(radius),18,48),Color(c.ivory,0.55),gleam,true)
 	if label != "":
 		app._text(at,label,radius*1.22,edge,radius*1.5,true)
 
 func _seeds(at: Vector2, radius: float, count: int, active: bool) -> void:
 	app.draw_circle(at,radius,c.well,true,-1,true)
-	app.draw_circle(at,radius*0.98,c.pick if active else c.wood_edge,false,radius*0.08,true)
+	app._ring(at,radius*0.98,c.pick if active else c.wood_edge,radius*0.08)
 	for i in mini(count,10):
 		var p := at + Vector2.from_angle(i*TAU/mini(count,10))*radius*0.65
 		var ink: Color = [c.jade,c.ivory,c.amber,c.rose][i%4]
@@ -51,7 +54,7 @@ func mancala(v: Dictionary, board: Rect2) -> void:
 			var id := "pit%d" % pit
 			_seeds(pt,w*0.47,int(v.board[pit]),v.legal.has(id))
 			if pit in v.last:
-				app.draw_circle(pt+Vector2.DOWN*w*0.55,w*0.054,c.pick)
+				app.draw_circle(pt+Vector2.DOWN*w*0.55,w*0.054,c.pick,true,-1,true)
 			if v.legal.has(id):
 				app.hits[id] = Rect2(pt-Vector2.ONE*w/2,Vector2.ONE*w)
 	app._text(mid,"S O W    C O U N T E R C L O C K W I S E",side*0.029,c.ivory,side*0.87,true)
@@ -74,8 +77,8 @@ func backgammon(v: Dictionary, board: Rect2, selected: int) -> void:
 		if v.legal[key][0]==selected:
 			moves[int(v.legal[key][1])] = key
 	app._box(board,c.wood,side*0.035,c.wood_edge)
-	app._box(board.grow(-w*0.25),c.felt,side*0.02)
-	app.draw_rect(Rect2(mid.x-w/2,board.position.y,w,side),c.wood)
+	app._box(board.grow(-w*0.25),c.felt,0)  # square: the outer points stand in its corners, and would cover a curve
+	app.draw_rect(Rect2(mid.x-w/2,board.position.y+w*0.13,w,side-w*0.26),c.wood)  # from wood to wood: clear of the board's outline
 	for i in 24:
 		var index := i if v.seat==0 else 23-i
 		var top := index>=12
@@ -87,7 +90,7 @@ func backgammon(v: Dictionary, board: Rect2, selected: int) -> void:
 		var paint: Color = c.brass if i%2==0 else c.terracotta
 		var point := PackedVector2Array([Vector2(x-w*0.47,y),Vector2(x+w*0.47,y),tip])
 		app.draw_colored_polygon(point,paint)
-		app.draw_polyline(point,paint,1.0,true)
+		app.draw_polyline(point,paint,1.0,true)  # round-ok: straight edges of a filled triangle, smoothed in its own colour
 		if i in v.last or i==selected:
 			app.draw_polyline(point+PackedVector2Array([point[0]]),c.pick,2,true)
 		var count := absi(int(v.board[i]))
@@ -104,7 +107,7 @@ func backgammon(v: Dictionary, board: Rect2, selected: int) -> void:
 			_token(pos,w*0.48,k==0,str(count))
 			if mine and moves.has(BAR):
 				app.hits[moves[BAR]]=Rect2(pos-Vector2.ONE*w,Vector2.ONE*2*w)
-				app.draw_circle(pos,w*0.57,c.pick,false,2,true)
+				app._ring(pos,w*0.57,c.pick,2)
 	if not v.ready:
 		return
 	var yours: bool = v.seat==v.turn and v.result==""

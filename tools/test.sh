@@ -16,3 +16,5 @@ export BOARDMIND_URL="http://127.0.0.1:$port/"
 curl -fsS --retry 5 --retry-connrefused --retry-delay 1 "${BOARDMIND_URL}api.php" >/dev/null
 php tests/handsoff-api.php "$BOARDMIND_URL"
 "${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}" --headless --path . -s tests/test.gd
+# Rounded corners: the lint, and on a Mac every screen drawn and measured (no pixelated curve ships).
+tools/round-check.sh
