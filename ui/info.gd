@@ -6,8 +6,8 @@ extends Control
 signal back_pressed
 
 const _BACK := "‹ Lobby"
-const _LINKS := ["https://seancheren.com/support/"]
-const _ACTIONS := ["Support", "Attribution"]  ## after the update button, when there is one
+const _LINKS := ["https://seancheren.com/support/", "https://seancheren.com/privacy/"]
+const _ACTIONS := ["Support", "Privacy", "Attribution"]  ## after the update button, when there is one
 const _CHUNK := 60  ## lines per Label
 
 const _TYPE := {&"small": 15.0, &"label": 18.0, &"heading": 23.0}  ## text sizes, in App's u

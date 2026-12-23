@@ -40,6 +40,7 @@ func _initialize() -> void:
 		root.size = size
 		await _screen_fit(size)
 		await _info(size)
+	_web_page()
 	# phones on their side and upright, with the notch and home bar taken off (headless has no safe area)
 	for phone in [[Vector2i(852, 393), Rect2(59, 0, 734, 372)], [Vector2i(844, 390), Rect2(47, 0, 750, 369)], [Vector2i(667, 375), Rect2(0, 0, 667, 375)], [Vector2i(393, 852), Rect2(0, 59, 393, 759)]]:
 		root.size = phone[0]
@@ -746,7 +747,14 @@ func _difficulty(size: Vector2i, port: int) -> void:
 	await _close(app)
 	DirAccess.remove_absolute(_seat)
 
-# The ⓘ opens Info: its actions fit, only Support leaves the app, Attribution shows every notice, Escape steps back.
+# The web page corrects its size when Safari's bar grows with the phone's text (export_presets.cfg, head_include).
+func _web_page() -> void:
+	var presets := ConfigFile.new()
+	var read := presets.load("res://export_presets.cfg") == OK
+	var head: String = presets.get_value("preset.0.options", "html/head_include", "")
+	_check("the web page watches the phone's text size and nudges its own", read and head.contains("-apple-system-body") and head.contains("new ResizeObserver") and head.contains("scrollTo(0, 1)") and head.count("<script>") == 1 and head.ends_with("</script>"))
+
+# The ⓘ opens Info: its actions fit, only Support and Privacy leave the app, Attribution shows every notice, Escape steps back.
 func _info(size: Vector2i) -> void:
 	var where := "at %dx%d: " % [size.x, size.y]
 	DirAccess.remove_absolute(_seat)
@@ -762,7 +770,7 @@ func _info(size: Vector2i) -> void:
 	await process_frame
 	await process_frame
 	_check(where + "the ⓘ opens Info, the notices not built yet", screen.visible and not screen._built)
-	_check(where + "Info lists the update button first where this build has one", screen.actions() == (["update"] if screen.updater.has_button() else []) + ["Support", "Attribution"])
+	_check(where + "Info lists the update button first where this build has one", screen.actions() == (["update"] if screen.updater.has_button() else []) + ["Support", "Privacy", "Attribution"])
 	for with_button in [true, false]:
 		var up: Node = screen.updater
 		if not with_button:
@@ -773,6 +781,8 @@ func _info(size: Vector2i) -> void:
 			screen.updater = up
 	_click(screen, screen.action_rect(screen.actions().find("Support")).get_center())
 	_check(where + "Support opens its page", opened == ["https://seancheren.com/support/"])
+	_click(screen, screen.action_rect(screen.actions().find("Privacy")).get_center())
+	_check(where + "Privacy opens its page", opened == ["https://seancheren.com/support/", "https://seancheren.com/privacy/"])
 	_click(screen, screen.action_rect(screen.actions().find("Attribution")).get_center())
 	await process_frame
 	await process_frame
