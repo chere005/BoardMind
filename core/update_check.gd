@@ -31,6 +31,11 @@ static func feed_url() -> String:
 static func supported(os_name: String) -> bool:
 	return os_name in ["Windows", "macOS", "Linux"]
 
+## Whether the Info screen has "Check for updates": the Mac and Windows desktop apps with the update key built in
+## (not Linux, though it updates itself too).
+static func button(os_name: String) -> bool:
+	return supported(os_name) and os_name in ["Windows", "macOS"] and public_key() != ""
+
 static func valid_version(v: String) -> bool:
 	var re := RegEx.create_from_string("^\\d+(\\.\\d+){1,3}$")
 	return re.search(v) != null

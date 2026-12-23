@@ -79,6 +79,9 @@ func _ready() -> void:
 	name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_edit.text_submitted.connect(func(_t: String) -> void: _action("name_ok"))
 	add_child(name_edit)
+	$Info.updater = $Updater
+	$Info.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	$Info.back_pressed.connect($Info.hide)
 	_theme()
 	add_child(net)
 	net.changed.connect(_refresh)
@@ -165,6 +168,7 @@ func set_theme_mode(dark: bool) -> void:
 	if colors.background != _boot_bg:
 		_remember()
 	$Updater.refresh()
+	$Info.queue_redraw()
 	queue_redraw()
 
 func _refresh() -> void:
@@ -185,6 +189,8 @@ func _refresh() -> void:
 		picked = -1
 	if net.view.is_empty():
 		_close_moves()
+	else:
+		$Info.hide()  # a table is never drawn under it
 	queue_redraw()
 
 ## The least width of an outline on a curve, in pixels of the screen: a thinner anti-aliased line breaks into
@@ -342,6 +348,15 @@ func _piece(p: String, pos: Vector2, side: float) -> void:
 	draw_texture_rect(pieces[p],Rect2(r.position+Vector2(0.018,0.029)*side,r.size),false,Color(colors.dot,0.28))
 	draw_texture_rect(pieces[p],r,false)
 
+## The window, less a phone's notch and home bar.
+func usable() -> Rect2:
+	var r := Rect2(Vector2.ZERO,size)
+	if safe_area.has_area():
+		return r.intersection(safe_area)
+	if OS.has_feature("mobile") and not OS.has_feature("web"):
+		return r.intersection(Rect2(DisplayServer.get_display_safe_area()))
+	return r
+
 func _draw() -> void:
 	hits.clear()
 	texts.clear()
@@ -349,11 +364,7 @@ func _draw() -> void:
 	squeeze = 1.0
 	lit.clear()
 	wide = false
-	area = Rect2(Vector2.ZERO,size)
-	if safe_area.has_area():
-		area = area.intersection(safe_area)
-	elif OS.has_feature("mobile") and not OS.has_feature("web"):
-		area = area.intersection(Rect2(DisplayServer.get_display_safe_area()))
+	area = usable()
 	draw_rect(Rect2(Vector2.ZERO,size),colors.background)
 	u = minf(area.size.x/390,area.size.y/660)  # the tall layouts: a 390 x 660 column
 	if net.view.is_empty():
@@ -441,6 +452,22 @@ func _lobby() -> void:
 			_text(choices+Vector2(0,y[4]*u),net.notice,16*u,colors.danger,(cw if wide else 360)*u)
 		else:
 			_button("stop","Connecting…  Cancel",choices+Vector2(0,(y[4]+4)*u),200*u,44*u)
+	_info_button()
+
+## The ⓘ, a thin circle with an i, in the lobby's top right corner (the top left where the games reach that corner).
+func _info_button() -> void:
+	var side := 44*maxf(u,minf(_points(),area.size.x/390))
+	var r := Rect2(area.end.x-side,area.position.y,side,side)
+	if GAMES.any(func(game: String) -> bool: return r.intersects(hits[game])):
+		r.position.x = area.position.x
+	hits["info"] = r
+	var c := r.get_center()
+	var px := 0.36*side
+	var ink: Color = colors.accent if _hover_id == "info" else colors["text-muted"]
+	var drawn := extent  # the lobby's own size, without its corner button
+	draw_arc(c,0.62*px,0,TAU,48,ink,maxf(1.0,0.09*px),true)
+	_text(c,"i",0.9*px,ink,side,true)
+	extent = drawn
 
 func _square(i: int) -> Rect2:
 	var k := i if net.view.seat == 0 else 63-i
@@ -1045,6 +1072,7 @@ func _action(id: String) -> void:
 	net.notice = ""
 	match id:
 		"stop": net.cancel()
+		"info": $Info.show()
 		"solo","friend": net.solo = id == "solo"
 		"easy","medium","hard": net.set_skill(SKILLS.find(id.capitalize()))
 		"chess","mancala","backgammon","handsoff": net.send("create",id)
@@ -1171,7 +1199,7 @@ func _gui_input(event: InputEvent) -> void:
 	queue_redraw()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo:
+	if not event is InputEventKey or not event.pressed or event.echo or $Info.visible:
 		return
 	if event.keycode == KEY_ESCAPE:  # one step back each press: the move list, the dialog, the table, then nothing
 		if _moves_shown():
