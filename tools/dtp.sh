@@ -66,6 +66,7 @@ touch build/.gdignore
 "$godot" --headless --path . --export-release Web build/web/index.html > build/export-web.log 2>&1
 "$godot" --headless --path . --export-release macOS "$app" > build/export-mac.log 2>&1
 "$godot" --headless --path . --export-release Windows build/windows/BoardMind.exe > build/export-windows.log 2>&1
+python3 -I tools/windows/exe-icon.py build/windows/BoardMind.exe icon.ico  # Godot leaves out the 20, 24 and 40 px pictures
 for arch in x86_64 arm64; do
   "$godot" --headless --path . --export-release "Linux $arch" "build/linux-$arch/BoardMind" > "build/export-linux-$arch.log" 2>&1
 done
