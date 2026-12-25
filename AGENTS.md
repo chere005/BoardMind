@@ -6,7 +6,7 @@ The shared `dtp` and `tdtp` definitions, authorization, and installed result app
 <!-- AgentSuite:reference:end -->
 
 - BoardMind uses Godot 4.6 on all targets. Keep game rules in server/{chess,backgammon,mancala,handsoff}.php (HandsOff's decks in server/decks.php) and table membership in server/api.php.
-- Update README.md with controls, files and rules.
+- Update docs/GUIDE.md with controls, files and rules; README.md stays short (what it is, features, stack, how to build).
 - Run tools/test.sh against disposable loopback rooms only.
 - The GitHub repo is PUBLIC: only `main` and `x.y.z` tags go there (old history and other branches: the private `BoardMind-history`). Install the guard once per checkout: `ln -s ../../tools/githooks/pre-push .git/hooks/pre-push` (it runs MindSuite's `tools/publish/public-scan.sh`). Never commit an Apple team id, device id, account name or `/Users/<name>/` path: `tools/dtp.sh` and `tools/ios.sh` read the signing identity and team from the keychain (`CODESIGN_IDENTITY`, `APPLE_TEAM_ID` override).
 - Release from clean main with tools/dtp.sh and an untagged config/version.
