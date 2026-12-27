@@ -2,6 +2,8 @@
 
 Chess, Backgammon, Mancala and the card game HandsOff, against the computer or with friends. No account and no clock.
 
+![BoardMind: a chess game against the computer](docs/screenshots/chess.webp)
+
 ## Quick start / Install
 
 Play on the [web](https://seancheren.com/boardmind/). The desktop downloads are at [seancheren.com/installers](https://seancheren.com/installers/); they update themselves.
