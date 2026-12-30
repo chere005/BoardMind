@@ -42,7 +42,8 @@ func _initialize() -> void:
 			var screens := _screens()
 			for label: String in screens:
 				app.net.view = screens[label]
-				app.dialog = {"code": "join", "resign": "resign", "promotion": "promotee7e8", "handsoff-colour": "colour", "handsoff-name": "name"}.get(label, "")
+				app.dialog = {"code": "join", "lobby-copy": "told", "resign": "resign", "promotion": "promotee7e8", "handsoff-colour": "colour", "handsoff-name": "name"}.get(label, "")
+				app.told = "A saved file could not be read whole, so a copy is kept: seat-damaged-2026-12-30.cfg in ~/Library/Application Support/BoardMind."
 				app.moves_open = label == "chess-moves"
 				app.net.solo = label == "lobby-ai"
 				app.queue_redraw()
@@ -86,7 +87,7 @@ func _shot(label: String) -> void:
 
 # Every screen's view, as the website sends it (tests/launch.gd's samples).
 func _screens() -> Dictionary:
-	var screens := {"lobby": {}, "lobby-ai": {}, "code": {}}
+	var screens := {"lobby": {}, "lobby-ai": {}, "lobby-copy": {}, "code": {}}
 	for game in ["chess", "backgammon", "mancala"]:
 		screens[game] = _table(game)
 	screens["resign"] = screens["chess"]

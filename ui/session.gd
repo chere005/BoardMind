@@ -1,6 +1,7 @@
 ## One seat at the website's tables: sends actions, keeps asking for the table's view and says what went
 ## wrong. It never trusts what it reads: a damaged seat.cfg, an answer that is not a whole view and
-## an error that ends the table all end in the lobby with a message, never in a half-drawn table.
+## an error that ends the table all end in the lobby with a message, never in a half-drawn table. A seat.cfg that
+## cannot be read whole is kept as a copy (SaveFile), since the seat's secret is in it.
 extends Node
 
 signal changed
@@ -42,15 +43,16 @@ func _ready() -> void:
 		_http.accept_gzip = false
 	_http.timeout = 8
 	_http.request_completed.connect(_done)
-	var cfg := ConfigFile.new()
-	if path != "" and cfg.load(path) == OK:
-		var saved: Variant = cfg.get_value("seat", "token", "")
-		var table: Variant = cfg.get_value("seat", "room", "")
-		token = saved if saved is String and valid_token(saved) else ""
-		room = table if table is String and valid_room(table) else ""
-		var strength: Variant = cfg.get_value("lobby", "skill", 1)
-		skill = int(strength) if strength is int and strength in [0, 1, 2] else 1
+	var cfg := SaveFile.read_cfg(path)
+	var saved: Variant = cfg.get_value("seat", "token", "")
+	var table: Variant = cfg.get_value("seat", "room", "")
+	token = saved if saved is String and valid_token(saved) else ""
+	room = table if table is String and valid_room(table) else ""
+	var strength: Variant = cfg.get_value("lobby", "skill", 1)
+	skill = int(strength) if strength is int and strength in [0, 1, 2] else 1
 	_handsoff(cfg)
+	if var_to_str([saved, table, strength]) != var_to_str([token, room, skill]) or (cfg.has_section("handsoff") and var_to_str([cfg.get_value("handsoff", "name", ""), cfg.get_value("handsoff", "deck", "tame")]) != var_to_str([player_name, deck])):
+		SaveFile.keep(path)
 	if token.is_empty():
 		token = _new_token()
 	set_process(false)
@@ -281,13 +283,13 @@ func set_skill(level: int) -> void:
 
 func _save() -> void:
 	if path != "":
-		var cfg := ConfigFile.new()
+		var cfg := SaveFile.read_cfg(path)  # what a newer version added stays
 		cfg.set_value("seat","token",token)
 		cfg.set_value("seat","room",room)
 		cfg.set_value("lobby","skill",skill)
 		cfg.set_value("handsoff","name",player_name)
 		cfg.set_value("handsoff","deck",deck)
-		cfg.save(path)
+		SaveFile.save(path,cfg.encode_to_text())
 
 var _skip_ready := false
 

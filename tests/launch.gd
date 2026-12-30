@@ -30,6 +30,7 @@ func _initialize() -> void:
 	for size in [Vector2i(393, 852), Vector2i(1280, 800)]:
 		root.size = size
 		await _seat_file(size)
+		await _kept(size)
 		await _boot_file(size)
 		await _website(size, port)
 		await _ways_out(size, port)
@@ -409,6 +410,9 @@ func _seat_file(size: Vector2i) -> void:
 		else:
 			_write(_seat, cases[label])
 		var app := await _open()
+		if app.dialog == "told":  # _kept() checks when it is there and what it says
+			_key(KEY_ESCAPE)
+			await _frames()
 		var stale: bool = label == "a good one" or label == "short token" or label == "capital token"
 		_check(where + "a %s seat file opens on the lobby" % label, _lobby(app))
 		_check(where + "and the seat's secret is one the website accepts", Session.valid_token(app.net.token))
@@ -419,7 +423,110 @@ func _seat_file(size: Vector2i) -> void:
 		_key(KEY_ESCAPE)
 		_check(where + "and Escape in the lobby changes nothing", _lobby(app))
 		await _close(app)
-	DirAccess.remove_absolute(_seat)
+	_clear()
+
+# seat.cfg and every file the app may have put beside it.
+func _clear() -> void:
+	for f in DirAccess.get_files_at(_seat.get_base_dir()):
+		if f.begins_with(_seat.get_file().get_basename()):
+			DirAccess.remove_absolute(_seat.get_base_dir().path_join(f))
+
+# The copies kept beside seat.cfg: their bytes.
+func _copies() -> Array:
+	var out := []
+	for f in DirAccess.get_files_at(_seat.get_base_dir()):
+		if f.begins_with(_seat.get_file().get_basename() + "-damaged-"):
+			out.append(FileAccess.get_file_as_bytes(_seat.get_base_dir().path_join(f)))
+	return out
+
+func _all(net: Node) -> Array:
+	return [net.token, net.room, net.skill, net.player_name, net.deck]
+
+# Everything seat.cfg holds (the seat's secret, its table, the AI's strength, the HandsOff name and deck), saved in every
+# way, reopened and compared; and what is in a file that cannot be read whole is never lost.
+func _kept(size: Vector2i) -> void:
+	var where := "at %dx%d: seat.cfg: " % [size.x, size.y]
+	_clear()
+	while SaveFile.tell() != "":  # what earlier checks damaged is not for this player
+		pass
+	var good := "[seat]\n\ntoken=\"%s\"\nroom=\"123456\"\n\n[lobby]\n\nskill=2\n\n[handsoff]\n\nname=\"Ann Lee\"\ndeck=\"sick\"\n\n[later]\n\nkey=5\n" % "ab".repeat(24)
+	_write(_seat, good.to_utf8_buffer())
+	var app := await _open()
+	_check(where + "a whole one opens without a word, all of it", app.dialog == "" and _all(app.net) == ["ab".repeat(24), "123456", 2, "Ann Lee", "sick"])
+	var ways := {
+		"the AI's strength": func() -> void: app.net.set_skill(0),
+		"the name": func() -> void: app.net.set_player_name("Wilhelmina Fox"),
+		"the deck": func() -> void: app.net.set_deck("tame"),
+		"a table left for good": func() -> void: app.net._forget(),
+		"a table joined": func() -> void: app.net._done(HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), _table("chess", "654321").to_utf8_buffer()),
+	}
+	for way: String in ways:
+		ways[way].call()
+		var again := await _open()
+		_check(where + "%s is saved and everything reopens the same" % way, _all(again.net) == _all(app.net) and app.net.token == "ab".repeat(24))
+		await _close(again)
+	var cfg := ConfigFile.new()
+	_check(where + "what a newer version added stays, and nothing was taken for damaged", cfg.load(_seat) == OK and cfg.get_value("later", "key", 0) == 5 and _copies().is_empty())
+	await _close(app)
+	var cases := {
+		"cut in half": good.left(good.length() / 2).to_utf8_buffer(),
+		"cut inside its last line": good.left(good.length() - 3).to_utf8_buffer(),
+		"text": "this is not a config file [[".to_utf8_buffer(),
+		"binary": PackedByteArray([0, 255, 254, 1, 2, 3, 91, 93, 61]),
+		"wrong kinds": "[seat]\ntoken=5\nroom=[1, 2]\n".to_utf8_buffer(),
+		"a secret that is not one": good.replace("abab", "xyxy").to_utf8_buffer(),
+		"a deck this version does not have": good.replace("sick", "later").to_utf8_buffer(),
+	}
+	for label: String in cases:
+		_clear()
+		_write(_seat, cases[label])
+		app = await _open()
+		_check(where + "%s: the lobby says once where the copy is" % label, app.dialog == "told" and app.told.contains("-seat-damaged-" + Time.get_date_string_from_system() + ".cfg") and app.net.view.is_empty() and app.hits.size() == 1)
+		_check(where + "%s: the window fits, its text whole (%.0f%% of its size)" % [label, 100 * app.squeeze], app.area.encloses(app.extent) and app.squeeze >= 0.6 and " ".join(app.texts).contains(app.told))
+		if label == "text":
+			_click(app, app.hits["cancel"].get_center())
+		else:
+			_key(KEY_ENTER if label == "binary" else KEY_ESCAPE)
+		await _frames()
+		_check(where + "%s: and closes on the lobby" % label, _lobby(app))
+		app.net.set_skill(1)
+		_check(where + "%s: all of it is still there after the next save" % label, _copies() == [cases[label]] and FileAccess.get_file_as_bytes(_seat) != cases[label])
+		if label in ["cut inside its last line", "a deck this version does not have"]:
+			_check(where + "%s: the seat's secret and table go on" % label, app.net.token == "ab".repeat(24) and app.net.room == "123456")
+		await _close(app)
+		app = await _open()
+		_check(where + "%s: the next start says nothing" % label, _lobby(app) and _copies().size() == 1)
+		await _close(app)
+	for old: String in ["", "junk"]:
+		_clear()
+		_write(_seat, old.to_utf8_buffer())
+		_write(_seat + ".tmp", good.to_utf8_buffer())
+		app = await _open()
+		_check(where + "the whole new file a stopped save left beside %s one is used" % ("a damaged" if old else "an empty"), app.net.token == "ab".repeat(24) and FileAccess.get_file_as_string(_seat) == good)
+		await _close(app)
+	_clear()
+	while SaveFile.tell() != "":
+		pass
+	_write(_seat, good.to_utf8_buffer())
+	app = await _open()
+	DirAccess.make_dir_absolute(_seat + ".tmp")  # in the way of the new file, as a full disk is
+	app._action("easy")
+	await _frames()
+	_check(where + "a save that cannot be written leaves the old one whole, and the lobby says so", FileAccess.get_file_as_string(_seat) == good and app.dialog == "told" and app.told.begins_with("Nothing can be saved"))
+	DirAccess.remove_absolute(_seat + ".tmp")
+	await _close(app)
+	if not OS.has_feature("windows"):  # a Windows test cannot take the right to open a file away
+		FileAccess.set_unix_permissions(_seat, 0)
+		app = await _open()
+		app.net.set_skill(1)
+		for f in DirAccess.get_files_at(_seat.get_base_dir()):
+			if f.begins_with(_seat.get_file().get_basename()):
+				FileAccess.set_unix_permissions(_seat.get_base_dir().path_join(f), 384)  # 0600
+		_check(where + "one that cannot be opened is still there after the next save", _copies() == [good.to_utf8_buffer()] and app.net.skill == 1)
+		await _close(app)
+	_clear()
+	while SaveFile.tell() != "":
+		pass
 
 func _boot_file(size: Vector2i) -> void:
 	var where := "at %dx%d: " % [size.x, size.y]
@@ -745,7 +852,7 @@ func _difficulty(size: Vector2i, port: int) -> void:
 	app = await _open(port)
 	_check(where + "a saved strength out of range falls back to Medium", app.net.skill == 1)
 	await _close(app)
-	DirAccess.remove_absolute(_seat)
+	_clear()
 
 # The web page corrects its size when Safari's bar grows with the phone's text (export_presets.cfg, head_include).
 func _web_page() -> void:

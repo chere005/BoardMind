@@ -35,6 +35,7 @@ var hits := {}
 var texts := PackedStringArray()  # every label drawn this frame (tests read it)
 var code := ""
 var dialog := ""
+var told := ""  # the sentence in the "told" window, about a saved file (SaveFile.tell)
 var picked := -1
 var drag := -1
 var pointer := Vector2.ZERO
@@ -95,6 +96,7 @@ func _ready() -> void:
 		var w := get_window()  # pixels at the largest display scale
 		w.min_size = Vector2i(Vector2(340,500)*DisplayServer.screen_get_max_scale())
 		_fit_window(w)
+	_tell()
 	_wake()
 
 func _notification(what: int) -> void:
@@ -134,7 +136,7 @@ func _remember() -> void:
 		c.set_value("display","window/size/window_height_override"+tag,w.size.y)
 		c.set_value("display","window/size/initial_position_type",0)
 		c.set_value("display","window/size/initial_position",w.position)
-	c.save(start_path)
+	SaveFile.write(start_path,c.encode_to_text())  # only where the window was and its colour: nothing to keep a copy of
 
 ## Moves an off-screen window (its screen is gone) to the primary screen, shrunk to fit.
 func _fit_window(w: Window) -> void:
@@ -184,14 +186,22 @@ func _refresh() -> void:
 			dialog = ""  # a question about the last view; the name being typed stays
 		choosing = -1
 		copied = false
-	if net.view.is_empty() and dialog != "join":
+	if net.view.is_empty() and dialog not in ["join","told"]:
 		dialog = ""  # a question about a table never outlives the table
 		picked = -1
 	if net.view.is_empty():
 		_close_moves()
 	else:
 		$Info.hide()  # a table is never drawn under it
+	_tell()
 	queue_redraw()
+
+## In a quiet lobby, opens the window that says what became of a saved file, once.
+func _tell() -> void:
+	if net.view.is_empty() and net.pending == "" and dialog == "":
+		told = SaveFile.tell()
+		if told != "":
+			dialog = "told"
 
 ## The least width of an outline on a curve, in pixels of the screen: a thinner anti-aliased line breaks into
 ## steps on a rounded corner. A window pixel is a screen pixel here (stretch off, hidpi on).
@@ -270,6 +280,16 @@ func _text(pos: Vector2, label: String, px: float, ink: Color, width: float, str
 
 func _measure(label: String, px: float, strong := false) -> float:
 	return (bold if strong else font).get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,maxi(1,roundi(px))).x
+
+## `label` in lines of at most `width` at size px, broken between words.
+func _wrap(label: String, px: float, width: float) -> PackedStringArray:
+	var out := PackedStringArray()
+	for word in label.split(" ",false):
+		if out.is_empty() or _measure(out[-1]+" "+word,px) > width:
+			out.append(word)
+		else:
+			out[-1] += " "+word
+	return out
 
 var _hover_id := ""
 
@@ -374,7 +394,7 @@ func _draw() -> void:
 	_moves_view.visible = _moves_shown()
 	if _moves_view.visible:
 		_moves_panel(net.view)
-	if dialog != "" and (dialog == "join" or dialog == "name" or not net.view.is_empty()):
+	if dialog != "" and (dialog in ["join","name","told"] or not net.view.is_empty()):
 		_modal()
 	if name_edit.visible != (dialog == "name"):
 		name_edit.visible = dialog == "name"
@@ -1013,7 +1033,8 @@ func _modal() -> void:
 		rounds.append({"item": self, "rect": area, "r": 0.0, "stroke": 0.0, "stroke_color": Color.TRANSPARENT, "shadow": 0.0, "stack": get_stack()})
 	var table_u := u
 	var m := area.get_center()
-	var h: float = {"join": 466, "colour": 300, "name": 240}.get(dialog,210)
+	var lines := _wrap(told,17,300) if dialog == "told" else PackedStringArray()
+	var h: float = {"join": 466, "colour": 300, "name": 240, "told": 114+23*lines.size()}.get(dialog,210)
 	u = _scale_for(390,h+48)
 	var flat := minf(area.size.x/688,area.size.y/298)  # the code window with the keypad beside the code
 	if dialog == "join" and flat > u*1.1:
@@ -1041,6 +1062,10 @@ func _modal() -> void:
 		_reach(Rect2(name_edit.position,name_edit.size))
 		_button("cancel","Cancel",m+Vector2(-79,60)*u,142*u,49*u)
 		_button("name_ok","Save",m+Vector2(79,60)*u,142*u,49*u,true)
+	elif dialog == "told":
+		for i in lines.size():
+			_text(m+Vector2(0,36+23*i-h/2.0)*u,lines[i],17*u,colors.text,306*u)
+		_button("cancel","OK",m+Vector2(0,h/2.0-46)*u,152*u,49*u,true)
 	elif dialog == "resign":
 		_text(m-Vector2(0,41*u),"Resign this game?",24*u,colors.text,302*u,true)
 		_button("cancel","Play on",m+Vector2(-79,40)*u,142*u,49*u,true)
@@ -1144,6 +1169,7 @@ func _action(id: String) -> void:
 				net.send("move",dialog.substr(7)+id)
 				dialog = ""
 				picked = -1
+	_tell()
 	queue_redraw()
 
 func _move(to: int) -> bool:
@@ -1213,6 +1239,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	elif net.pending not in ["","poll"]:
 		return
+	elif dialog == "told":
+		if event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+			_action("cancel")
 	elif dialog == "join":
 		if event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 			_action("go")
