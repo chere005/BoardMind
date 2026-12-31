@@ -37,7 +37,14 @@ check "data/update-key.pub.pem is an RSA public key" "openssl pkey -pubin -in da
 ios=tools/ios.sh
 check "ios.sh parses" "bash -n $ios"
 check "ios.sh does not need iOS DeviceSupport" "! grep -v '^ *#' $ios | grep -q 'DeviceSupport'"
-check "ios.sh and dtp.sh build in the ClaudeDev image, never SPACE" "grep -q 'Library/Developer/ClaudeDev' $ios && grep -q 'Library/Developer/ClaudeDev' $lane && ! grep -qE 'SpaceDevelopment|/Volumes/SPACE' $ios $lane"
+area=tools/build-area.sh
+check "ios.sh and dtp.sh build where build-area.sh says, never SPACE" "grep -qF 'area=\$($area)' $ios && grep -qF 'area=\$($area)' $lane && ! grep -qE 'SpaceDevelopment|/Volumes/SPACE' $ios $lane $area"
+check "build-area.sh refuses a folder that is not there" "! MIND_BUILD_AREA=/no/such/folder $area 2>/dev/null"
+if [ "$(uname -s)" = Darwin ]; then
+  check "build-area.sh takes MIND_BUILD_AREA, a plain folder on an APFS disk" "[ \"\$(MIND_BUILD_AREA=$HOME $area)\" = $HOME ]"
+  check "build-area.sh refuses a disk that is not APFS" "! MIND_BUILD_AREA=/dev $area 2>/dev/null"
+  check "without MIND_BUILD_AREA, build-area.sh wants the image mounted" "! env -u MIND_BUILD_AREA HOME=/tmp $area 2>/dev/null"
+fi
 check "ios.sh clears simulator DerivedData out of the export dir" "grep -q \"! -name DerivedData -exec rm -rf\" $ios"
 check "ios.sh never launches the app" "! grep -qE 'devicectl device process|simctl launch' $ios"
 check "dtp.sh runs the iPhone lane without SPACE" "grep -q 'tools/ios.sh \"\$dest/ios\" ||' $lane && ! grep -q on_space $lane"

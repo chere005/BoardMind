@@ -1,7 +1,7 @@
 #!/bin/bash
 # iPhone lane: export iOS preset, theme-follow launch screen, build, install.
 # Usage: tools/ios.sh [build dir] [--patch-only]   (stops after export + patch; no mount needed with a dir)
-# Default dir is in the ClaudeDev build image (APFS, ~/Library/Developer/ClaudeDev). Needs no iOS DeviceSupport.
+# Default dir is in the build area (tools/build-area.sh: MIND_BUILD_AREA, else ~/Library/Developer/ClaudeDev). Needs no iOS DeviceSupport.
 # BOARDMIND_PHONE (environment only, never committed) names the phone to install on; never launches.
 # Read both launch backgrounds from the same palette as the game.
 # Needs Godot 4.6 iOS template, Xcode, a signed-in Apple Development team.
@@ -15,8 +15,7 @@ patch_only=0 args=()
 for a in "$@"; do if [ "$a" = --patch-only ]; then patch_only=1; else args+=("$a"); fi; done
 dir=${args[0]:-}
 if [ -z "$dir" ]; then
-  area=${MIND_BUILD_AREA:-$HOME/Library/Developer/ClaudeDev}
-  mount | grep -q " on $area (apfs" || { echo "APFS build image is not mounted at $area" >&2; exit 1; }
+  area=$(tools/build-area.sh)
   dir=$area/BoardMind/ios
 fi
 
