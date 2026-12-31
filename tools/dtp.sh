@@ -10,6 +10,11 @@ godot=${GODOT:-/Applications/Godot.app/Contents/MacOS/Godot}
 identity=${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
 [ -n "$identity" ] || { echo "no Developer ID Application identity in the keychain (or set CODESIGN_IDENTITY)" >&2; exit 1; }
 profile=${NOTARY_PROFILE:-DisplayMind}  # notarytool keychain profile, shared by the apps
+# The App Store Connect key when ASC_KEY_ID and ASC_ISSUER_ID are set: a locked screen hides the keychain profile.
+notary=(--keychain-profile "$profile")
+if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ]; then
+  notary=(--key "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+fi
 host=ssh.nyc1.nearlyfreespeech.net
 url=https://seancheren.com/boardmind
 app=build/mac/BoardMind.app
@@ -97,7 +102,7 @@ for arch in arm64 x86_64; do
   codesign --force --options runtime --timestamp --sign "$identity" "$thin"
   codesign --verify --deep --strict "$thin"
   ditto -c -k --keepParent "$thin" "build/notarize-$arch.zip"
-  xcrun notarytool submit "build/notarize-$arch.zip" --keychain-profile "$profile" --wait > "build/notarize-$arch.log" 2>&1 \
+  xcrun notarytool submit "build/notarize-$arch.zip" "${notary[@]}" --wait > "build/notarize-$arch.log" 2>&1 \
     && grep -q "status: Accepted" "build/notarize-$arch.log" || { cat "build/notarize-$arch.log" >&2; echo "$arch was not notarized" >&2; exit 1; }
   xcrun stapler staple "$thin" > /dev/null
   xcrun stapler validate "$thin" > /dev/null
