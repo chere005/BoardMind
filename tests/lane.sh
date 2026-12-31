@@ -39,7 +39,8 @@ check "ios.sh parses" "bash -n $ios"
 check "ios.sh does not need iOS DeviceSupport" "! grep -v '^ *#' $ios | grep -q 'DeviceSupport'"
 area=tools/build-area.sh
 check "ios.sh and dtp.sh build where build-area.sh says, never SPACE" "grep -qF 'area=\$($area)' $ios && grep -qF 'area=\$($area)' $lane && ! grep -qE 'SpaceDevelopment|/Volumes/SPACE' $ios $lane $area"
-check "build-area.sh refuses a folder that is not there" "! MIND_BUILD_AREA=/no/such/folder $area 2>/dev/null"
+check "build-area.sh refuses a folder that is not there" "[ -x $area ] && ! MIND_BUILD_AREA=/no/such/folder $area 2>/dev/null"
+check "build-area.sh refuses a path that is not a full one" "[ -x $area ] && ! MIND_BUILD_AREA=tools $area 2>/dev/null"
 if [ "$(uname -s)" = Darwin ]; then
   check "build-area.sh takes MIND_BUILD_AREA, a plain folder on an APFS disk" "[ \"\$(MIND_BUILD_AREA=$HOME $area)\" = $HOME ]"
   check "build-area.sh refuses a disk that is not APFS" "! MIND_BUILD_AREA=/dev $area 2>/dev/null"

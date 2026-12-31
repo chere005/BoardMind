@@ -4,7 +4,7 @@
 set -euo pipefail
 if [ -n "${MIND_BUILD_AREA:-}" ]; then
   area=$MIND_BUILD_AREA
-  [ -d "$area" ] || { echo "MIND_BUILD_AREA is not a folder: $area" >&2; exit 1; }
+  [[ "$area" = /* && -d "$area" ]] || { echo "MIND_BUILD_AREA is not a folder's full path: $area" >&2; exit 1; }
   disk=$(df -P "$area" | awk 'END { print $1 }')
   mount | grep "^$disk on .*(apfs" > /dev/null || { echo "MIND_BUILD_AREA is not on an APFS disk: $area" >&2; exit 1; }
 else
