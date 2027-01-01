@@ -1107,6 +1107,7 @@ func _style_name_edit() -> void:
 func _modal() -> void:
 	hits.clear()
 	lit.clear()
+	squeeze = 1.0  # from here on only the window is read
 	draw_rect(area,Color(colors.background,0.85))
 	if rounds is Array:  # the check: what lies under the dimmed table is not on show
 		rounds.append({"item": self, "rect": area, "r": 0.0, "stroke": 0.0, "stroke_color": Color.TRANSPARENT, "shadow": 0.0, "stack": get_stack()})
@@ -1192,7 +1193,7 @@ func _results(v: Dictionary, m: Vector2) -> void:
 	var tall := 66.0 if rows == 0 else ceili(rows/float(cols))*34.0-4
 	var head := 44.0  # the lines' centres from the top, in u
 	var caption := head+30+(26 if how != "" else 0)
-	var top: float = caption+14 if numbers.caption != "" else caption-10
+	var top: float = caption+14 if numbers.caption != "" else caption-2
 	var h := top+tall+162
 	u = _scale_for(390,h+48)
 	var flat := minf(area.size.x/688,area.size.y/298)
@@ -1201,12 +1202,12 @@ func _results(v: Dictionary, m: Vector2) -> void:
 	var keys := m+Vector2(0,h/2-162)*u  # the buttons' block: a message line, the main button, two more
 	if beside:
 		u = flat
-		text = m+Vector2(-155,-(top+tall+29)/2)*u
-		keys = m+Vector2(165,-116)*u
+		text = m+Vector2(-151,-(top+tall+29)/2)*u
+		keys = m+Vector2(162,-116)*u
 		_box(Rect2(m-Vector2(320,125)*u,Vector2(640,250)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
 	else:
 		_box(Rect2(m-Vector2(171,h/2)*u,Vector2(342,h)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
-	_text(text+Vector2(0,head)*u,said.head,27*u,colors["heading-1"],302*u,true,0,null,true)
+	_text(text+Vector2(0,head)*u,said.head,30*u,colors["heading-1"],302*u,true,0,null,true)
 	if how != "":
 		_text(text+Vector2(0,head+30)*u,how,17*u,colors["text-muted"],302*u)
 	if numbers.caption != "":
@@ -1225,10 +1226,10 @@ func _results(v: Dictionary, m: Vector2) -> void:
 	if message == "" and v.game != "handsoff" and not v.get("solo",false) and v.again != -1:
 		message = "Waiting for them to accept" if v.again == v.seat else "They want a rematch"
 	_text(keys+Vector2(0,18)*u,message,15*u,colors.danger if net.notice != "" else colors["text-muted"],300*u)
-	_button("again",again_label(v),keys+Vector2(0,58)*u,(290 if beside else 302)*u,49*u,true)
+	_button("again",again_label(v),keys+Vector2(0,58)*u,(280 if beside else 302)*u,49*u,true)
 	if beside:
-		_button("view_board","View board",keys+Vector2(0,116)*u,290*u,49*u)
-		_button("leave","Tables",keys+Vector2(0,174)*u,290*u,49*u)
+		_button("view_board","View board",keys+Vector2(0,116)*u,280*u,49*u)
+		_button("leave","Tables",keys+Vector2(0,174)*u,280*u,49*u)
 	else:
 		_button("view_board","View board",keys+Vector2(-77,116)*u,148*u,49*u)
 		_button("leave","Tables",keys+Vector2(77,116)*u,148*u,49*u)
