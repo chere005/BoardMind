@@ -80,11 +80,22 @@ func run() -> void:
 		await request(who,"move",ply)
 		await request(other if who==host else host,"poll")
 	require(host.view.result=="Black wins by checkmate" and other.view.history.back()=="Qh4#","mate")
+	app.dialog = ""
+	var since := Time.get_ticks_msec()
+	while app.dialog != "results" and Time.get_ticks_msec()-since < 4000:
+		await process_frame
+	await process_frame
+	await process_frame
+	require(app.dialog=="results" and app.texts.has("They won") and app.texts.has("by checkmate") and app.texts.has("2"),"results open after mate")
 	await request(host,"again")
+	await process_frame
+	await process_frame
+	require(app.dialog=="results" and app.texts.has("Rematch requested"),"results follow the rematch")
 	await request(other,"poll")
 	await request(other,"again")
 	await request(host,"poll")
 	require(host.view.seat==1 and other.view.seat==0 and host.view.ply==0,"rematch")
+	require(app.dialog=="","results close with the new game")
 	await request(host,"draw")
 	await request(other,"poll")
 	await request(other,"draw")

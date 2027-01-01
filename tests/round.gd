@@ -2,7 +2,7 @@
 ## size, in dark and light, each saved as a PNG beside a list of its rounded shapes (AgentSuite's
 ## tools/round-check/godot/round_check.gd), which tools/round-check.sh then measures. It fails when an outline on
 ## a curve is under 2 pixels of the screen, a curve has hard steps or a bitmap is stretched.
-## Scenes: the lobby (and vs AI), the code window, each game's table, the resign question, the promotion window,
+## Scenes: the lobby (and vs AI), the code window, each game's table, each game's results, the resign question, the promotion window,
 ## the move list, a draw offer, HandsOff's waiting room, table, end, colour window and name window, and the info
 ## screen (with an update found, and the licence notices).
 ## Run through tools/round-check.sh, which keeps the window off-screen and unfocusable. No website: the views are
@@ -42,7 +42,7 @@ func _initialize() -> void:
 			var screens := _screens()
 			for label: String in screens:
 				app.net.view = screens[label]
-				app.dialog = {"code": "join", "lobby-copy": "told", "resign": "resign", "promotion": "promotee7e8", "handsoff-colour": "colour", "handsoff-name": "name"}.get(label, "")
+				app.dialog = {"code": "join", "lobby-copy": "told", "resign": "resign", "promotion": "promotee7e8", "handsoff-colour": "colour", "handsoff-name": "name"}.get(label, "results" if label.begins_with("results") else "")
 				app.told = "A saved file could not be read whole, so a copy is kept: seat-damaged-2026-12-30.cfg in ~/Library/Application Support/BoardMind."
 				app.moves_open = label == "chess-moves"
 				app.net.solo = label == "lobby-ai"
@@ -108,6 +108,15 @@ func _screens() -> Dictionary:
 	screens["handsoff"] = _hands("play", 4, 7)
 	screens["handsoff-eight"] = _hands("play", 8, 20)
 	screens["handsoff-end"] = _hands("over", 8)
+	screens["results-chess"] = long.merged({"result": "White wins by checkmate", "legal": []}, true)
+	screens["results-chess-rematch"] = ended.merged({"again": 1}, true)
+	screens["results-mancala"] = _table("mancala").merged({"result": "Black wins  ·  19–29", "board": [0, 0, 0, 0, 0, 0, 19, 0, 0, 0, 0, 0, 0, 29], "legal": {}, "solo": true}, true)
+	screens["results-backgammon"] = _table("backgammon").merged({"result": "White wins by gammon", "off": [15, 0], "dice": [], "again": 0}, true)
+	screens["results-handsoff"] = _hands("over", 4)
+	var many := _hands("over", 8)
+	for k in 8:
+		many["players"][k]["cards"] = [3, 0, 12, 1, 5, 0, 2, 7][k]
+	screens["results-handsoff-eight"] = many
 	screens["handsoff-colour"] = _hands("play", 4, 7)
 	screens["handsoff-name"] = _hands("lobby", 3)
 	return screens

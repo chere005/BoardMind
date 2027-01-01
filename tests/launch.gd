@@ -37,6 +37,7 @@ func _initialize() -> void:
 		await _move_list(size, port)
 		await _difficulty(size, port)
 		await _handsoff(size, port)
+		await _results(size, port)
 	for size in [Vector2i(393, 852), Vector2i(852, 393), Vector2i(768, 1024), Vector2i(1280, 800), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1024, 600), Vector2i(340, 500)]:
 		root.size = size
 		await _screen_fit(size)
@@ -309,6 +310,145 @@ func _handsoff(size: Vector2i, port: int) -> void:
 		DirAccess.remove_absolute(earlier.path_join(f))
 	DirAccess.remove_absolute(_seat)
 	await _frames()
+
+# Finished games as the website sends them: [what, view, headline, how it ended, texts the numbers must show].
+func _ends() -> Array:
+	var chess: Dictionary = JSON.parse_string(_table())
+	chess.merge({"result": "White wins by checkmate", "ply": 41, "history": range(41).map(func(_i: int) -> String: return "e4")}, true)
+	var drawn: Dictionary = chess.merged({"result": "Draw by insufficient material", "again": 1}, true)
+	var mancala: Dictionary = JSON.parse_string(_table("mancala"))
+	mancala.merge({"result": "Black wins  ·  19–29", "board": [0, 0, 0, 0, 0, 0, 19, 0, 0, 0, 0, 0, 0, 29], "legal": [], "solo": true}, true)
+	var backgammon: Dictionary = JSON.parse_string(_table("backgammon"))
+	backgammon.merge({"seat": 1, "result": "White wins by backgammon", "off": [15, 3], "dice": []}, true)
+	var eight := _hands_view("over", 8)
+	for k in 8:
+		eight["players"][k]["cards"] = [3, 0, 12, 1, 5, 0, 2, 7][k]  # Bo (seat 5) sat down after the deal
+	var widest := _hands_view("over", 2, 20)
+	widest["players"][1]["name"] = "WWWWWWWWWWWWWW"
+	widest["result"] = "WWWWWWWWWWWWWW wins"
+	return [
+		["chess", chess, "You won", "by checkmate", ["21", "Moves"]],
+		["chess, asked for a rematch", drawn, "Draw", "by insufficient material", ["21", "Moves", "They want a rematch"]],
+		["mancala vs AI", mancala, "AI won", "", ["Stones in store", "19", "You", "29", "AI"]],
+		["backgammon", backgammon, "They won", "by backgammon", ["Checkers off", "3", "You", "15", "Opponent"]],
+		["HandsOff with four", _hands_view("over", 4), "Bartholomew Q won", "", ["Cards left", "Bartholomew Q", "0", "You", "AI 1", "Maximiliana Z"]],
+		["HandsOff with eight", eight, "Bartholomew Q won", "", ["Cards left", "Maximiliana Z", "joined"]],
+		["HandsOff with the widest name", widest, "WWWWWWWWWWWWWW won", "", ["Cards left", "20"]],
+	]
+
+## The results screen: it opens by itself once for each game that ends, a beat after the end or at once at a table
+## already over, says who won, how, and the game's numbers, follows a rematch while it is open, and every way out
+## of it works. Another window that is open is never replaced.
+func _results(size: Vector2i, port: int) -> void:
+	var where := "at %dx%d: results: " % [size.x, size.y]
+	_clear()
+	var app := await _open(port)
+	var net = app.net
+	_check(where + "the final board is seen for a second and a half", app.beat == 1.5)
+	app.beat = 0.3
+	var answer := {}
+	_answer = func(_r: Dictionary) -> Array: return [200, JSON.stringify(answer)]
+	var poll := func(version: int, change := {}) -> void:
+		answer.merge(change, true)
+		answer["version"] = version
+		net.send("poll")
+		await _until(func() -> bool: return int(net.view.get("version", -1)) == version and net.pending == "")
+		await _frames()
+	for end: Array in _ends():
+		_become(answer, end[1])
+		_action(app, answer["game"])
+		await _until(func() -> bool: return not net.view.is_empty())
+		await _frames()
+		_check(where + "%s: a table already over shows them at once" % end[0], app.dialog == "results")
+		_check(where + "%s: who won, how and the numbers %s" % [end[0], app.texts], app.texts.has(end[2]) and (end[3] == "" or app.texts.has(end[3])) and end[4].all(func(t: String) -> bool: return app.texts.has(t)))
+		_key(KEY_ESCAPE)
+		await _frames()
+		_check(where + "%s: Escape shows the final board with both ways on" % end[0], app.dialog == "" and not net.view.is_empty() and app.hits.has("results") and app.hits.has("again"))
+		net.leave()
+		await _frames()
+	var eight: Dictionary = _ends()[5][1]
+	_check(where + "HandsOff lists the winner, then the fewest cards, and last who sat down since", app.final_numbers(eight)["rows"].map(func(r: Array) -> String: return r[1]) == ["0", "1", "2", "3", "5", "7", "12", "joined"])
+	eight["seat"] = 5
+	_check(where + "and who sat down since did not win", app.outcome(eight)["head"] == "Bartholomew Q won")
+	# a game that ends at the open table, with a friend
+	_become(answer, JSON.parse_string(_table()))
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	_check(where + "none while the game goes on", app.dialog == "" and not app.hits.has("results"))
+	app.moves_open = true
+	await poll.call(4, {"result": "Black wins by resignation", "ply": 9})
+	_check(where + "the end shows the board first", app.dialog == "" and app.hits.has("again"))
+	await _until(func() -> bool: return app.dialog == "results", 3000)
+	await _frames()
+	_check(where + "then they open by themselves, over the move list", app.dialog == "results" and not app.moves_open and app.texts.has("They won") and app.texts.has("by resignation") and app.texts.has("5"))
+	await poll.call(5, {"again": 1})
+	_check(where + "a rematch the other asks for shows while they are open", app.dialog == "results" and app.texts.has("They want a rematch") and app.texts.has("Switch sides and play"))
+	_seen.clear()
+	answer["again"] = 0
+	answer["version"] = 6
+	_key(KEY_ENTER)
+	await _until(func() -> bool: return int(net.view.version) == 6 and net.pending == "")
+	await _frames()
+	_check(where + "Enter asks for the rematch and they say so", _seen.any(func(r: Variant) -> bool: return r is Dictionary and r.get("action") == "again") and app.dialog == "results" and app.texts.has("Rematch requested") and app.texts.has("Waiting for them to accept"))
+	_click(app, app.hits["view_board"].get_center())
+	await _frames()
+	await poll.call(7, {"again": 1})
+	await create_timer(0.5).timeout
+	_check(where + "View board closes them and a later answer does not bring them back", app.dialog == "" and app.texts.has("Switch sides and play"))
+	_click(app, app.hits["results"].get_center())
+	await _frames()
+	_check(where + "Results opens them again", app.dialog == "results")
+	_answer = Callable()
+	_click(app, app.hits["again"].get_center())
+	await _frames()
+	_click(app, app.hits["view_board"].get_center())
+	await _frames()
+	_check(where + "View board answers while a request is out, and does not give it up", app.dialog == "" and net.pending == "again")
+	net.cancel()
+	_answer = func(_r: Dictionary) -> Array: return [200, JSON.stringify(answer)]
+	app._action("results")
+	await poll.call(8, {"result": "", "again": -1, "seat": 1, "ply": 0})
+	_check(where + "a new game closes them", app.dialog == "" and not app.hits.has("results"))
+	await poll.call(9, {"result": "White wins by resignation"})
+	app._action("results")
+	await _frames()
+	_key(KEY_ESCAPE)
+	await create_timer(0.5).timeout
+	_check(where + "opened by hand before the beat is over, they do not open a second time", app.dialog == "")
+	await poll.call(10, {"result": ""})
+	await poll.call(11, {"result": "Draw by agreement"})
+	await poll.call(12, {"result": ""})
+	await create_timer(0.5).timeout
+	_check(where + "a rematch inside the beat leaves them closed", app.dialog == "")
+	await poll.call(13, {"result": "Draw by agreement"})
+	await _until(func() -> bool: return app.dialog == "results", 3000)
+	await _frames()
+	_click(app, app.hits["leave"].get_center())
+	await _frames()
+	_check(where + "Tables leaves for the lobby", _lobby(app))
+	# HandsOff: the name window is open when the beat ends
+	_become(answer, _hands_view("play", 4))
+	_action(app, "handsoff")
+	await _until(func() -> bool: return not net.view.is_empty())
+	_become(answer, _hands_view("over", 4))
+	await poll.call(20)
+	_click(app, app.hits["board_name"].get_center())
+	await _frames()
+	app.name_edit.text = "Zed"
+	await create_timer(0.5).timeout
+	_check(where + "a name being typed is not interrupted", app.dialog == "name" and app.name_edit.text == "Zed")
+	_click(app, app.hits["name_ok"].get_center())
+	await _until(func() -> bool: return net.pending == "")
+	await _frames()
+	_check(where + "and they follow once it is saved", app.dialog == "results" and net.player_name == "Zed" and app.texts.has("New game"))
+	_answer = func(_r: Dictionary) -> Array: return [200, "{\"error\":\"Room not found or expired.\"}"]
+	net.send("poll")
+	await _until(func() -> bool: return net.view.is_empty())
+	await _frames()
+	_check(where + "a table the website drops takes them with it", _lobby(app) and net.notice == "Room not found or expired.")
+	await _close(app)
+	_clear()
 
 # Makes `d` the same as `to`, in place (a lambda keeps the dictionary it saw, not the variable).
 func _become(d: Dictionary, to: Dictionary) -> void:
@@ -929,6 +1069,9 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 	screens["the HandsOff table in its longest-worded theme"] = _hands_view("play", 8, 20, false, true)
 	screens["the HandsOff waiting room in its longest-titled theme"] = _hands_view("lobby", 8, 0, false, true).merged({"title": "Get rid of your snacks before the picnic ends"}, true)
 	screens["the HandsOff end"] = _hands_view("over", 8)
+	for end: Array in _ends():
+		screens["the results of " + end[0]] = end[1]
+	screens["the chess table over, its bottom buttons"] = screens["the results of chess, asked for a rematch"]
 	screens["the HandsOff colour window"] = _hands_view("play", 4, 7)
 	screens["the HandsOff name window"] = _hands_view("lobby", 3)
 	screens["the resign question"] = screens["the chess table"]
@@ -950,7 +1093,7 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 	screens["the backgammon table with a long note"] = blocked
 	for label: String in screens:
 		app.net.view = screens[label]
-		app.dialog = {"the code window": "join", "the resign question": "resign", "the promotion window": "promotee7e8", "the HandsOff colour window": "colour", "the HandsOff name window": "name"}.get(label, "")
+		app.dialog = {"the code window": "join", "the resign question": "resign", "the promotion window": "promotee7e8", "the HandsOff colour window": "colour", "the HandsOff name window": "name"}.get(label, "results" if label.begins_with("the results") else "")
 		app.moves_open = label.contains("move list")
 		app.net.solo = label == "the lobby vs AI"
 		app.queue_redraw()
@@ -967,10 +1110,17 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 			_check(where + "the code window sets its keypad beside the code only in a wide window", (app.hits["5"].position.x > app.hits["go"].end.x) == landscape)
 		if label.contains("move list"):
 			var covered := []
-			for id in ["draw", "resign", "again", "share"]:
+			for id in ["draw", "resign", "results", "again", "share"]:
 				if app.hits.has(id) and app.moves_rect.intersects(app.hits[id]):
 					covered.append(id)
 			_check(where + "the open move list covers no button %s" % [covered], app._moves_view.visible and covered.is_empty() and app.area.encloses(app.moves_rect))
+		if label.begins_with("the results"):
+			var apart := true
+			for a: String in app.hits:
+				for b: String in app.hits:
+					apart = apart and (a == b or not app.hits[a].intersects(app.hits[b]))
+			_check(where + "%s has its three buttons, apart, and only the main one filled" % label, app.hits.size() == 3 and app.hits.has_all(["again", "view_board", "leave"]) and apart and app.lit == ["again"])
+			_check(where + "%s keeps its text readable (%.0f%% of its size)" % [label, 100 * app.squeeze], app.squeeze >= (0.55 if label.contains("widest") else 0.8))
 		if label.contains("long") or label.contains("offer"):
 			_check(where + "%s keeps its text readable (%.0f%% of its size)" % [label, 100 * app.squeeze], app.squeeze >= (0.7 if roomy else 0.5))
 			if app.hits.has("moves"):

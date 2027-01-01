@@ -99,11 +99,9 @@ func _pills(v: Dictionary, r: Rect2, y: float) -> void:
 func _over(v: Dictionary, r: Rect2) -> void:
 	var s := r.size.x
 	var x := r.get_center().x
-	var winner := ""
-	for p: Dictionary in v.players:
-		if int(p.cards) == 0:
-			winner = p.name
-	var mine: bool = int(v.players[int(v.seat)].cards) == 0
+	var k: int = app.handsoff_winner(v)
+	var winner: String = v.players[k].name if k >= 0 else ""
+	var mine: bool = k == int(v.seat)
 	app._text(Vector2(x, r.position.y+s*0.075), "Hand empty", s*0.04, Color(c.ivory, 0.8), s*0.8)
 	app._text(Vector2(x, r.position.y+s*0.14), "You win" if mine else winner+" wins", s*0.075, c.pick, s*0.86, true, 0, null, true)
 	_names(v, Rect2(r.position+Vector2(s*0.06, s*0.2), Vector2(s*0.88, s*0.48)), 0.1)

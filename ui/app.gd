@@ -14,6 +14,7 @@ const NAMES := {"chess": "Chess", "backgammon": "Backgammon", "mancala": "Mancal
 const START := "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR"
 const SIDES := ["White","Black"]
 const SKILLS := ["Easy","Medium","Hard"]  # the AI strengths, in the order the website numbers them (0, 1, 2)
+const WAYS_OUT := ["stop","cancel","leave","view_board"]  # the buttons that answer while a request is out
 const MOVE_ROW := 30.0  # move list row height, in u
 const MOVE_PAD := 6.0  # move list padding above and below the rows, in u
 
@@ -64,6 +65,11 @@ var _moves_view := Control.new()  # clips the scrolling list; input stays with t
 var _wakes := 0  # the latest _wake(); an older wake's timer must not end a newer one early
 var _boot_bg: Color = ProjectSettings.get_setting("application/boot_splash/bg_color")  # what this launch started with
 var choosing := -1  # HandsOff: the wild card waiting for the colour it names, -1 for none
+var beat := 1.5  # seconds the final board is seen before the results open by themselves (tests shorten it)
+var _seated := false  # whether the last refresh had a table: one opened already over shows its results at once
+var _end := ""  # which finished game the results belong to, "" while none is over
+var _ends := 0  # counts them, so an older end's timer opens nothing
+var _results_due := false  # the results wait to open until no other window is up
 var name_edit := LineEdit.new()  # HandsOff: the name field, shown only in the name window
 
 func _ready() -> void:
@@ -182,8 +188,8 @@ func _refresh() -> void:
 		picked = -1
 		drag = -1
 		dragging = false
-		if dialog != "name":
-			dialog = ""  # a question about the last view; the name being typed stays
+		if dialog not in ["name","results"]:
+			dialog = ""  # a question about the last view; the name being typed stays, the results follow the view
 		choosing = -1
 		copied = false
 	if net.view.is_empty() and dialog not in ["join","told"]:
@@ -193,7 +199,54 @@ func _refresh() -> void:
 		_close_moves()
 	else:
 		$Info.hide()  # a table is never drawn under it
+	_follow_end()
 	_tell()
+	queue_redraw()
+
+## True once the table's game has ended.
+func is_over(v: Dictionary) -> bool:
+	return v.get("phase") == "over" if v.get("game") == "handsoff" else v.get("result","") != ""
+
+## Opens the results once for each game that ends: after a beat when it ends here, at once when the table was
+## already over when it opened. Later views of the same end (a rematch asked for, a new name) open nothing.
+func _follow_end() -> void:
+	var v: Dictionary = net.view
+	var fresh := not _seated
+	_seated = not v.is_empty()
+	var end := ""
+	if is_over(v):
+		# what stays the same until the next game; names and the deck may still change
+		end = var_to_str([v.room,v.hand.map(func(card: Dictionary) -> int: return int(card.id)),v.top.id,v.stock] if v.game == "handsoff" else [v.room,v.seat,v.result,v.board,v.get("ply",0)])
+	if end == _end:
+		return
+	_end = end
+	_ends += 1
+	_results_due = false
+	if end == "":
+		if dialog == "results":
+			dialog = ""
+	elif dialog == "results":
+		pass  # a whole game went by unseen: the open results already show the new end
+	elif fresh:
+		_beat_over(_ends)
+	else:
+		get_tree().create_timer(beat).timeout.connect(_beat_over.bind(_ends))  # a method: dropped if the app is freed
+
+func _beat_over(end: int) -> void:
+	if end == _ends:
+		_results_due = true
+		_open_due_results()
+
+## The results wait for a window that is already open (the name being typed) and follow it.
+func _open_due_results() -> void:
+	if _results_due and dialog == "":
+		_open_results()
+
+func _open_results() -> void:
+	_results_due = false
+	_ends += 1  # opened by hand during the beat: the timer has nothing left to do
+	_close_moves()
+	dialog = "results"
 	queue_redraw()
 
 ## In a quiet lobby, opens the window that says what became of a saved file, once.
@@ -304,7 +357,7 @@ func _hover_at(pos: Vector2) -> void:
 		queue_redraw()
 
 func _control(id: String, r: Rect2, radius: float, primary := false) -> void:
-	var over := id == _hover_id and (net.pending in ["","poll"] or id in ["stop","cancel","leave"])
+	var over := id == _hover_id and (net.pending in ["","poll"] or id in WAYS_OUT)
 	var fill: Color = colors.accent if primary else colors.key_down if over else colors.key
 	if primary and over:
 		fill = fill.lerp(colors.text,0.14)
@@ -575,13 +628,12 @@ func _table(v: Dictionary) -> void:
 			_button(acts[k][0],acts[k][1],Vector2(left+half/2 if k == 0 else right-half/2,y),half,46*u,acts[k][2])
 	elif not v.ready:
 		_button("share","Copy invite link",Vector2(x,y),full,46*u,true)
-	elif solo and v.result != "":
-		_button("again","Rematch  ·  Switch sides",Vector2(x,y),full,46*u,true)
+	elif v.result != "":
+		var third := (full-10*u)*0.3  # the results again, beside the longer main button
+		_button("results","Results",Vector2(left+third/2,y),third,46*u)
+		_button("again",again_label(v),Vector2(right-(full-10*u-third)/2,y),full-10*u-third,46*u,true)
 	elif solo and (v.claim == "" or v.turn != v.seat):
 		_button("resign","Resign",Vector2(x,y),half,44*u)
-	elif v.result != "":
-		var label: String = ["Rematch","Switch sides and play","Rematch requested"][0 if v.again == -1 else (2 if v.again == v.seat else 1)]
-		_button("again",label,Vector2(x,y),full,46*u,true)
 	else:
 		var draw_label := "Offer draw"
 		if v.offer != -1:
@@ -590,6 +642,14 @@ func _table(v: Dictionary) -> void:
 			draw_label = "Claim draw"
 		_button("draw",draw_label,Vector2(left+half/2,y),half,44*u,v.offer == 1-v.seat)
 		_button("resign","Resign",Vector2(right-half/2,y),half,44*u)
+
+## What the main button of a finished game says, under the board and in the results.
+func again_label(v: Dictionary) -> String:
+	if v.game == "handsoff":
+		return "New game"
+	if v.get("solo",false):
+		return "Rematch  ·  Switch sides"
+	return ["Rematch","Switch sides and play","Rematch requested"][0 if v.again == -1 else (2 if v.again == v.seat else 1)]
 
 ## The quiet line under the board for Backgammon, Mancala and a table still waiting for a player.
 func _info(v: Dictionary, game: String) -> String:
@@ -626,15 +686,7 @@ func status_of(v: Dictionary) -> Dictionary:
 	elif not v.ready:
 		out.head = "Waiting for a player"
 	elif v.result != "":
-		var result: String = v.result
-		out.head = result
-		var heads := ["You won","AI won" if solo else "They won","Draw"]
-		var starts := [SIDES[seat]+" wins",SIDES[1-seat]+" wins","Draw"]
-		for k in 3:
-			if result.begins_with(starts[k]):
-				out.head = heads[k]
-				out.detail = result.substr(starts[k].length()).strip_edges()
-				break
+		out.merge(outcome(v),true)
 	else:
 		out.side = int(v.turn)
 		out.head = "Your move" if v.turn == seat else ("Thinking…" if solo else "Their move")
@@ -644,6 +696,31 @@ func status_of(v: Dictionary) -> Dictionary:
 			out.detail_ink = colors.accent
 	return out
 
+## How a finished game ended, from this seat: {head, detail}.
+func outcome(v: Dictionary) -> Dictionary:
+	var result: String = v.result
+	if v.game == "handsoff":
+		return {"head": "You won" if handsoff_winner(v) == int(v.seat) else result.trim_suffix(" wins")+" won", "detail": ""}
+	var seat := int(v.seat)
+	var heads := ["You won","AI won" if v.get("solo",false) else "They won","Draw"]
+	var starts := [SIDES[seat]+" wins",SIDES[1-seat]+" wins","Draw"]
+	for k in 3:
+		if result.begins_with(starts[k]):
+			return {"head": heads[k], "detail": result.substr(starts[k].length()).strip_edges()}
+	return {"head": result, "detail": ""}
+
+## The seat that won a finished HandsOff game, by the name in the result: a player who sat down since holds no
+## cards either.
+func handsoff_winner(v: Dictionary) -> int:
+	var empty := -1
+	for k in v.players.size():
+		if int(v.players[k].cards) == 0:
+			if v.result == str(v.players[k].name)+" wins":
+				return k
+			if empty < 0:
+				empty = k
+	return empty
+
 func _handsoff_status(v: Dictionary, out: Dictionary) -> void:
 	var seat := int(v.seat)
 	var players: Array = v.players
@@ -652,7 +729,7 @@ func _handsoff_status(v: Dictionary, out: Dictionary) -> void:
 			out.head = "Waiting for players" if players.size() < 2 else "Ready when you are"
 			out.detail = "·  %d of %d seated" % [players.size(),int(v.max)]
 		"over":
-			out.head = "You won" if int(players[seat].cards) == 0 else str(v.result).trim_suffix(" wins")+" won"
+			out.merge(outcome(v),true)
 		_:
 			if int(v.turn) == seat:
 				out.head = "Your turn"
@@ -677,7 +754,8 @@ func handsoff_buttons(v: Dictionary) -> Array:
 			if v.canStart:
 				acts.append(["start","Start",true])
 		"over":
-			acts.append(["again","New game",true])
+			acts.append(["results","Results",false])
+			acts.append(["again",again_label(v),true])
 		_:
 			if v.canPass:
 				acts.append(["hpass","Keep and pass",false])
@@ -823,7 +901,7 @@ func _moves_panel(v: Dictionary) -> void:
 	var row_h := MOVE_ROW*u
 	var floor_y := area.end.y
 	if wide:  # in the column the list stops above the buttons under it
-		for id in ["draw","resign","again","share"]:
+		for id in ["draw","resign","results","again","share"]:
 			if hits.has(id):
 				floor_y = minf(floor_y,hits[id].position.y)
 	var room := minf(board.size.y*0.82,floor_y-anchor.end.y-12*u)
@@ -1028,11 +1106,16 @@ func _style_name_edit() -> void:
 
 func _modal() -> void:
 	hits.clear()
+	lit.clear()
 	draw_rect(area,Color(colors.background,0.85))
 	if rounds is Array:  # the check: what lies under the dimmed table is not on show
 		rounds.append({"item": self, "rect": area, "r": 0.0, "stroke": 0.0, "stroke_color": Color.TRANSPARENT, "shadow": 0.0, "stack": get_stack()})
 	var table_u := u
 	var m := area.get_center()
+	if dialog == "results":
+		_results(net.view,m)
+		u = table_u
+		return
 	var lines := _wrap(told,17,300) if dialog == "told" else PackedStringArray()
 	var h: float = {"join": 466, "colour": 300, "name": 240, "told": 114+23*lines.size()}.get(dialog,210)
 	u = _scale_for(390,h+48)
@@ -1080,6 +1163,89 @@ func _modal() -> void:
 		_button("cancel","Cancel",m+Vector2(0,65)*u,152*u,44*u)
 	u = table_u
 
+## The finished game's own numbers: {caption, tiles: [[number, whose, won], ...]} for two players, {caption,
+## rows: [[name, cards left, won], ...]} with the best hand first for HandsOff.
+func final_numbers(v: Dictionary) -> Dictionary:
+	var seat := int(v.seat)
+	if v.game == "handsoff":
+		var winner := handsoff_winner(v)
+		var order := range(v.players.size())
+		# the winner, then the fewest cards; who sat down after the deal holds none and comes last
+		var worth := func(k: int) -> int: return -1 if k == winner else int(v.players[k].cards) if int(v.players[k].cards) > 0 else 1000
+		order.sort_custom(func(a: int, b: int) -> bool: return a < b if worth.call(a) == worth.call(b) else worth.call(a) < worth.call(b))
+		return {"caption": "Cards left", "rows": order.map(func(k: int) -> Array: return ["You" if k == seat else str(v.players[k].name),"joined" if worth.call(k) == 1000 else str(int(v.players[k].cards)),k == winner])}
+	if v.game == "chess":
+		return {"caption": "", "tiles": [[str(ceili(int(v.get("ply",0))/2.0)),"Moves",false]]}
+	var mancala: bool = v.game == "mancala"
+	var counts: Array = [v.board[6],v.board[13]] if mancala else v.off
+	var head: String = outcome(v).head
+	return {"caption": "Stones in store" if mancala else "Checkers off", "tiles": [[str(int(counts[seat])),"You",head == "You won"],[str(int(counts[1-seat])),"AI" if v.get("solo",false) else "Opponent",head in ["AI won","They won"]]]}
+
+## The results over the finished table: who won and how, the final numbers, and the way on. In a short wide
+## window that would squeeze its buttons, they stand beside the numbers.
+func _results(v: Dictionary, m: Vector2) -> void:
+	var said := outcome(v)
+	var how: String = "" if said.detail.begins_with("·") else said.detail  # Mancala's count is in the numbers
+	var numbers := final_numbers(v)
+	var rows: int = numbers.get("rows",[]).size()
+	var cols := 1 if rows <= 4 else 2
+	var tall := 66.0 if rows == 0 else ceili(rows/float(cols))*34.0-4
+	var head := 44.0  # the lines' centres from the top, in u
+	var caption := head+30+(26 if how != "" else 0)
+	var top: float = caption+14 if numbers.caption != "" else caption-10
+	var h := top+tall+162
+	u = _scale_for(390,h+48)
+	var flat := minf(area.size.x/688,area.size.y/298)
+	var beside := u < _points() and flat > u*1.1
+	var text := m-Vector2(0,h/2)*u
+	var keys := m+Vector2(0,h/2-162)*u  # the buttons' block: a message line, the main button, two more
+	if beside:
+		u = flat
+		text = m+Vector2(-155,-(top+tall+29)/2)*u
+		keys = m+Vector2(165,-116)*u
+		_box(Rect2(m-Vector2(320,125)*u,Vector2(640,250)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
+	else:
+		_box(Rect2(m-Vector2(171,h/2)*u,Vector2(342,h)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
+	_text(text+Vector2(0,head)*u,said.head,30*u,colors["heading-1"],302*u,true,0,null,true)
+	if how != "":
+		_text(text+Vector2(0,head+30)*u,how,17*u,colors["text-muted"],302*u)
+	if numbers.caption != "":
+		_text(text+Vector2(0,caption)*u,numbers.caption,14*u,colors["text-muted"],302*u)
+	var at := text+Vector2(0,top)*u
+	if rows > 0:
+		_result_rows(numbers.rows,cols,at)
+	else:
+		for k in numbers.tiles.size():
+			var tile: Array = numbers.tiles[k]
+			var c := at+Vector2((k-(numbers.tiles.size()-1)/2.0)*154,33)*u
+			_box(Rect2(c-Vector2(73,33)*u,Vector2(146,66)*u),colors["highlight-background"] if tile[2] else colors.key,16*u)
+			_text(c-Vector2(0,10)*u,tile[0],28*u,colors.accent if tile[2] else colors.text,130*u,true)
+			_text(c+Vector2(0,18)*u,tile[1],14*u,colors["text-muted"],130*u)
+	var message := net.notice
+	if message == "" and v.game != "handsoff" and not v.get("solo",false) and v.again != -1:
+		message = "Waiting for them to accept" if v.again == v.seat else "They want a rematch"
+	_text(keys+Vector2(0,18)*u,message,15*u,colors.danger if net.notice != "" else colors["text-muted"],300*u)
+	_button("again",again_label(v),keys+Vector2(0,58)*u,(290 if beside else 302)*u,49*u,true)
+	if beside:
+		_button("view_board","View board",keys+Vector2(0,116)*u,290*u,49*u)
+		_button("leave","Tables",keys+Vector2(0,174)*u,290*u,49*u)
+	else:
+		_button("view_board","View board",keys+Vector2(-77,116)*u,148*u,49*u)
+		_button("leave","Tables",keys+Vector2(77,116)*u,148*u,49*u)
+
+## HandsOff's final hands, down and then across, the winner's row marked.
+func _result_rows(rows: Array, cols: int, at: Vector2) -> void:
+	var deep := ceili(rows.size()/float(cols))
+	var w := (302.0-(cols-1)*6)/cols
+	for k in rows.size():
+		var row: Array = rows[k]
+		var r := Rect2(at+Vector2(-151+(k/deep)*(w+6),(k%deep)*34)*u,Vector2(w,30)*u)
+		_box(r,colors["highlight-background"] if row[2] else colors.key,15*u)
+		var mid := r.get_center().y
+		var ink: Color = colors.accent if row[2] else colors.text
+		var used := _text(Vector2(r.end.x-13*u,mid),row[1],15*u,ink,0.4*w*u,true,1)
+		_text(Vector2(r.position.x+13*u,mid),row[0],15*u,ink,(w-34)*u-used,row[2] or row[0] == "You",-1)
+
 ## The code window's contents: the title, code, buttons and message centred on text.x at text.y plus
 ## the offsets in y (in u), and the keypad centred on keys.
 func _join(text: Vector2, keys: Vector2, y: Array) -> void:
@@ -1119,6 +1285,8 @@ func _action(id: String) -> void:
 				net.send("leave")  # out of the waiting room for good; the code still lets you back in
 			else:
 				net.leave()
+		"results": _open_results()
+		"view_board": dialog = ""
 		"moves":
 			moves_open = not moves_open
 			moves_scroll = 0.0  # opens on the newest move
@@ -1169,6 +1337,7 @@ func _action(id: String) -> void:
 				net.send("move",dialog.substr(7)+id)
 				dialog = ""
 				picked = -1
+	_open_due_results()  # a window that closed may have kept them waiting
 	_tell()
 	queue_redraw()
 
@@ -1202,7 +1371,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event.pressed:
 		for id in hits:
 			if hits[id].has_point(event.position):
-				if not waiting or id in ["stop","cancel","leave"]:
+				if not waiting or id in WAYS_OUT:
 					_action(id)
 				return
 		if waiting or dialog != "" or i<0 or net.view.is_empty():
@@ -1231,6 +1400,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if _moves_shown():
 			_close_moves()
 			queue_redraw()
+		elif dialog == "results":
+			_action("view_board")
 		elif dialog != "" or picked >= 0 or net.pending not in ["","poll"]:
 			_action("cancel")
 		elif not net.view.is_empty():
@@ -1242,6 +1413,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	elif dialog == "told":
 		if event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 			_action("cancel")
+	elif dialog == "results":
+		if event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+			_action("again")
 	elif dialog == "join":
 		if event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 			_action("go")
