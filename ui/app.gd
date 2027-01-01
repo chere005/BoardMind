@@ -1206,7 +1206,7 @@ func _results(v: Dictionary, m: Vector2) -> void:
 		_box(Rect2(m-Vector2(320,125)*u,Vector2(640,250)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
 	else:
 		_box(Rect2(m-Vector2(171,h/2)*u,Vector2(342,h)*u),colors.surface,26*u,Color.TRANSPARENT,null,12*u)
-	_text(text+Vector2(0,head)*u,said.head,30*u,colors["heading-1"],302*u,true,0,null,true)
+	_text(text+Vector2(0,head)*u,said.head,27*u,colors["heading-1"],302*u,true,0,null,true)
 	if how != "":
 		_text(text+Vector2(0,head+30)*u,how,17*u,colors["text-muted"],302*u)
 	if numbers.caption != "":
