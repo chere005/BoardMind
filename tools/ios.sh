@@ -1,5 +1,5 @@
 #!/bin/bash
-# iPhone lane: export iOS preset, theme-follow launch screen, build, install.
+# iPhone lane: export iOS preset, theme-follow launch screen, tap to join (export/ios/tap-join.swift), build, install.
 # Usage: tools/ios.sh [build dir] [--patch-only]   (stops after export + patch; no mount needed with a dir)
 # Default dir is in the build area (tools/build-area.sh: MIND_BUILD_AREA, else ~/Library/Developer/ClaudeDev). Needs no iOS DeviceSupport.
 # BOARDMIND_PHONE (environment only, never committed) names the phone to install on; never launches.
@@ -62,6 +62,19 @@ if n != 1 or m != 1:
     sys.exit("launch screen storyboard has an unexpected layout")
 board.write_text(xml)
 PY
+echo "== tap to join"
+# Godot's template compiles an empty dummy.swift and a dummy.cpp: the Swift file takes the first one's place, the second starts it.
+plist=$dir/BoardMind/BoardMind-Info.plist
+[ "$(grep -vcE '^/\*.*\*/$|^$' "$dir/BoardMind/dummy.swift")" = 1 ] || { echo "dummy.swift is not the empty one this lane replaces" >&2; exit 1; }
+cp export/ios/tap-join.swift "$dir/BoardMind/dummy.swift"
+cat >> "$dir/BoardMind/dummy.cpp" <<'CPP'
+
+// tools/ios.sh: tap to join, in dummy.swift
+extern "C" void tap_join_start(void);
+__attribute__((constructor)) static void tap_join_load() { tap_join_start(); }
+CPP
+if plutil -extract CFBundleURLTypes xml1 -o /dev/null "$plist" 2>/dev/null; then echo "$plist already has URL types" >&2; exit 1; fi
+plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$bundle\",\"CFBundleURLSchemes\":[\"boardmind\"]}]" "$plist"
 if [ "$patch_only" = 1 ]; then echo "patched $dir"; exit 0; fi
 
 echo "== build"

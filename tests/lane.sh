@@ -46,6 +46,7 @@ if [ "$(uname -s)" = Darwin ]; then
   check "build-area.sh refuses a disk that is not APFS" "! MIND_BUILD_AREA=/dev $area 2>/dev/null"
   check "without MIND_BUILD_AREA, build-area.sh wants the image mounted" "! env -u MIND_BUILD_AREA HOME=/tmp $area 2>/dev/null"
 fi
+check "ios.sh adds tap to join and its link; both halves name the same two files" "grep -Fq 'cp export/ios/tap-join.swift' $ios && grep -q 'plutil -insert CFBundleURLTypes' $ios && grep -q tap_join_start $ios && [ \"\$(cat core/tap_join.gd export/ios/tap-join.swift | grep -oE '\"tap-(offer|table)\.txt\"' | sort | uniq -c | awk '\$1 == 2' | wc -l | tr -d ' ')\" = 2 ]"
 check "ios.sh clears simulator DerivedData out of the export dir" "grep -q \"! -name DerivedData -exec rm -rf\" $ios"
 check "ios.sh never launches the app" "! grep -qE 'devicectl device process|simctl launch' $ios"
 check "dtp.sh runs the iPhone lane without SPACE" "grep -q 'tools/ios.sh \"\$dest/ios\" ||' $lane && ! grep -q on_space $lane"

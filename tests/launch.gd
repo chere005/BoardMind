@@ -38,6 +38,7 @@ func _initialize() -> void:
 		await _difficulty(size, port)
 		await _handsoff(size, port)
 		await _results(size, port)
+		await _tap(size, port)
 	for size in [Vector2i(393, 852), Vector2i(852, 393), Vector2i(768, 1024), Vector2i(1280, 800), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1024, 600), Vector2i(340, 500)]:
 		root.size = size
 		await _screen_fit(size)
@@ -150,6 +151,101 @@ func _hand_card(id: int, long := false) -> Dictionary:
 	var names := {"block": "Burnt Crust", "flip": "Pancake Flip", "grab": "Crumbs +2"} if long else {"block": "Nope", "flip": "Boomerang", "grab": "Splat +2"}
 	var words: String = str(r / 2 + 1) if kind == "number" else names[kind]
 	return {"id": id, "s": id / 20, "k": kind, "v": r / 2 + 1 if kind == "number" else 0, "n": suits[id / 20] + " " + words}
+
+## Tap to join: an open table is offered to an iPhone held next to this one, and only while it can be joined; a code
+## that arrives opens the code window, over a game too, and joins only when the player says so.
+func _tap(size: Vector2i, port: int) -> void:
+	var where := "tap at %dx%d: " % [size.x, size.y]
+	DirAccess.remove_absolute(_seat)
+	_check(where + "off anywhere but on an iPhone", not TapJoin.available() and TapJoin.take() == "")
+	var folder := OS.get_cache_dir().path_join("boardmind-%d-tap" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var offer := folder.path_join(TapJoin.OFFER)
+	var received := folder.path_join(TapJoin.RECEIVED)
+	var offered := func() -> String: return FileAccess.get_file_as_string(offer) if FileAccess.file_exists(offer) else ""
+	var arrive := func(text: String) -> void: _write(received, text.to_utf8_buffer())
+	TapJoin.folder = folder
+	TapJoin.offer("999999")  # left behind by a killed app
+	arrive.call("654321")
+	var app := await _open(port)
+	var net = app.net
+	_check(where + "a code that opened the app waits in the code window", app.dialog == "join" and app.code == "654321" and app.texts.has("654321") and net.pending == "" and net.view.is_empty() and not FileAccess.file_exists(received))
+	_check(where + "nothing is offered from the lobby, an old table neither", offered.call() == "")
+	var waiting: Dictionary = JSON.parse_string(_table())
+	waiting["ready"] = false
+	var tables := {"123456": waiting, "654321": JSON.parse_string(_table("chess", "654321"))}
+	_answer = func(r: Dictionary) -> Array:
+		var asked := "123456" if r.get("action") == "create" else str(r.get("room"))
+		return [200, JSON.stringify(tables[asked] if tables.has(asked) else {"error": Session.ROOM_GONE})]
+	_seen.clear()
+	_action(app, "go")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	_check(where + "Join takes the seat and closes the window", _seen[0].get("action") == "join" and _seen[0].get("room") == "654321" and net.room == "654321" and app.dialog == "")
+	_check(where + "a full table is not offered", offered.call() == "")
+	_action(app, "leave")
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	_check(where + "a table waiting for a player is offered, and says how", offered.call() == "123456" and " ".join(app.texts).contains("two iPhones"))
+	waiting["ready"] = true
+	waiting["version"] = 4
+	await _until(func() -> bool: return net.view.ready)
+	_check(where + "until someone sits down", offered.call() == "")
+	app.picked = 12
+	app.moves_open = true
+	arrive.call("654321")
+	await _until(func() -> bool: return app.dialog == "join", 3000)  # nothing tells the app: it looks
+	await _frames()
+	_check(where + "a code that comes during a game asks over it, and says what joining does", app.dialog == "join" and app.code == "654321" and net.room == "123456" and app.picked == -1 and not app.moves_open and app.texts.has("Joining leaves the game you are in."))
+	waiting["version"] = 5
+	await _until(func() -> bool: return net.view.version == 5.0)
+	_check(where + "the other player's move leaves the question open", app.dialog == "join" and app.code == "654321")
+	_click(app, app.hits["cancel"].get_center())
+	await _frames()
+	_check(where + "Cancel goes on with the game", app.dialog == "" and net.room == "123456" and not net.view.is_empty())
+	arrive.call("222222")
+	app._take_tapped()
+	_action(app, "go")
+	await _until(func() -> bool: return app._refused != "")
+	waiting["version"] = 6
+	await _until(func() -> bool: return net.view.get("version") == 6.0)
+	await _frames()
+	_check(where + "a table that is gone says so and keeps the game", app.dialog == "join" and app.texts.has(Session.ROOM_GONE) and net.room == "123456" and not net.view.is_empty())
+	tables["654321"]["version"] = 6  # the same number as the table on screen
+	arrive.call("654321")
+	app._take_tapped()
+	_action(app, "go")
+	await _until(func() -> bool: return net.room == "654321")
+	await _frames()
+	_check(where + "Join goes straight to the other table", app.dialog == "" and net.view.room == "654321")
+	arrive.call("654321")
+	app._take_tapped()
+	_check(where + "the table it is already at opens nothing", app.dialog == "" and not FileAccess.file_exists(received))
+	_action(app, "leave")
+	app.dialog = "told"
+	arrive.call("654321")
+	app._take_tapped()
+	_check(where + "a code waits for a message on screen to be read", app.dialog == "told" and FileAccess.file_exists(received))
+	_action(app, "cancel")
+	app._take_tapped()
+	_check(where + "and then comes up", app.dialog == "join" and app.code == "654321")
+	_action(app, "cancel")
+	for bad: String in ["", "12345", "1234567", "012345", "+12345", "abcdef"]:
+		arrive.call(bad)
+		app._take_tapped()
+		await _frames()
+		_check(where + "'%s' is no code: dropped, nothing opens" % bad, _lobby(app) and not FileAccess.file_exists(received))
+	# HandsOff seats more than two: open until the deal or the last seat, and again after the game
+	for state: Array in [["lobby", 3, false, "123456"], ["lobby", 8, false, ""], ["play", 4, false, ""], ["over", 4, false, "123456"], ["over", 4, true, ""]]:
+		net.view = _hands_view(state[0], state[1], 7, state[2])
+		_check(where + "HandsOff, %s with %d%s: %s" % [state[0], state[1], " vs AI" if state[2] else "", "offered" if state[3] else "not offered"], app.open_table() == state[3])
+	net.leave()
+	await _close(app)
+	TapJoin.offer("")
+	TapJoin.folder = ""
+	DirAccess.remove_absolute(folder)
+	DirAccess.remove_absolute(_seat)
 
 ## HandsOff in the lobby and at its tables: the game is offered, a damaged view never opens a table, the
 ## buttons say what each state allows and send the moves the website takes, a wild asks for its colour,
@@ -1076,6 +1172,8 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 	screens["the HandsOff name window"] = _hands_view("lobby", 3)
 	screens["the resign question"] = screens["the chess table"]
 	screens["the promotion window"] = screens["the chess table"]
+	screens["the code window over a game"] = screens["the chess table"]
+	screens["the chess table waiting for a player"] = screens["the chess table"].merged({"ready": false}, true)
 	var moves: Array = []
 	for k in 41:
 		moves.append(["e4", "e5", "Nf3", "Nc6"][k % 4])
@@ -1093,9 +1191,10 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 	screens["the backgammon table with a long note"] = blocked
 	for label: String in screens:
 		app.net.view = screens[label]
-		app.dialog = {"the code window": "join", "the resign question": "resign", "the promotion window": "promotee7e8", "the HandsOff colour window": "colour", "the HandsOff name window": "name"}.get(label, "results" if label.begins_with("the results") else "")
+		app.dialog = {"the code window": "join", "the code window over a game": "join", "the resign question": "resign", "the promotion window": "promotee7e8", "the HandsOff colour window": "colour", "the HandsOff name window": "name"}.get(label, "results" if label.begins_with("the results") else "")
 		app.moves_open = label.contains("move list")
 		app.net.solo = label == "the lobby vs AI"
+		TapJoin.folder = OS.get_cache_dir() if label.contains("waiting") else ""  # an iPhone also says how to tap
 		app.queue_redraw()
 		await _frames()
 		if label == "the lobby":
@@ -1140,9 +1239,10 @@ func _screen_fit(size: Vector2i, safe := Rect2()) -> void:
 		_check(where + "%s keeps touch-size buttons (%.0f px)" % [label, small], small >= (44.0 if roomy else 32.0))
 		if app.dialog == "" and not app.net.view.is_empty():
 			var short := minf(app.area.size.x, app.area.size.y)
-			_check(where + "%s's board fills the short side (%.0f%%)" % [label, 100 * app.board.size.x / short], app.board.size.x >= short * (0.8 if roomy else 0.65))
+			_check(where + "%s's board fills the short side (%.0f%%)" % [label, 100 * app.board.size.x / short], app.board.size.x >= short * (0.65 if not roomy else 0.74 if label.contains("waiting for") else 0.8))  # a rail round the board and a line under it
 			_check(where + "%s's controls stay off the board" % label, clear and app.area.encloses(app.board))
 			_check(where + "%s sets its controls beside the board only in a wide window" % label, app.wide == landscape)
+	TapJoin.folder = ""
 	app.net.view = {}
 	app.dialog = ""
 	app.moves_open = false

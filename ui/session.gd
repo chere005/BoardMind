@@ -264,7 +264,7 @@ func _failed(action: String, message: String) -> void:
 	notice = message
 	if message == "Invalid session.":
 		token = _new_token()  # this seat's secret was refused: start a new one
-	if message in ENDED and (action == "poll" or not view.is_empty()):
+	if message in ENDED and (action == "poll" or not view.is_empty()) and (_asked == room or message == "Invalid session."):  # a code for another table leaves this one open
 		set_process(false)
 		view = {}
 	if message in [ROOM_GONE, LEFT, "This room is already full."] and _asked == room:

@@ -2,7 +2,7 @@
 ## size, in dark and light, each saved as a PNG beside a list of its rounded shapes (AgentSuite's
 ## tools/round-check/godot/round_check.gd), which tools/round-check.sh then measures. It fails when an outline on
 ## a curve is under 2 pixels of the screen, a curve has hard steps or a bitmap is stretched.
-## Scenes: the lobby (and vs AI), the code window, each game's table, each game's results, the resign question, the promotion window,
+## Scenes: the lobby (and vs AI), the code window (over a game too), each game's table, each game's results, the resign question, the promotion window,
 ## the move list, a draw offer, HandsOff's waiting room, table, end, colour window and name window, and the info
 ## screen (with an update found, and the licence notices).
 ## Run through tools/round-check.sh, which keeps the window off-screen and unfocusable. No website: the views are
@@ -42,10 +42,11 @@ func _initialize() -> void:
 			var screens := _screens()
 			for label: String in screens:
 				app.net.view = screens[label]
-				app.dialog = {"code": "join", "lobby-copy": "told", "resign": "resign", "promotion": "promotee7e8", "handsoff-colour": "colour", "handsoff-name": "name"}.get(label, "results" if label.begins_with("results") else "")
+				app.dialog = {"code": "join", "code-over-game": "join", "lobby-copy": "told", "resign": "resign", "promotion": "promotee7e8", "handsoff-colour": "colour", "handsoff-name": "name"}.get(label, "results" if label.begins_with("results") else "")
 				app.told = "A saved file could not be read whole, so a copy is kept: seat-damaged-2026-12-30.cfg in ~/Library/Application Support/BoardMind."
 				app.moves_open = label == "chess-moves"
 				app.net.solo = label == "lobby-ai"
+				TapJoin.folder = OS.get_cache_dir() if label == "chess-waiting" else ""  # as on an iPhone: also says how to tap
 				app.queue_redraw()
 				await _shot("%s-%s-%s" % [run["label"], "dark" if dark else "light", label])
 			app.net.view = {}
@@ -92,6 +93,8 @@ func _screens() -> Dictionary:
 		screens[game] = _table(game)
 	screens["resign"] = screens["chess"]
 	screens["promotion"] = screens["chess"]
+	screens["code-over-game"] = screens["chess"]
+	screens["chess-waiting"] = screens["chess"].merged({"ready": false}, true)
 	var moves: Array = []
 	for k in 41:
 		moves.append(["e4", "e5", "Nf3", "Nc6"][k % 4])

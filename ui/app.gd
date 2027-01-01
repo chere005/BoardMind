@@ -45,6 +45,9 @@ var board := Rect2()
 var area := Rect2()
 var copied := false
 var _version := -1
+var _room := ""  # the table on screen: a code can lead straight from one to another
+var _refused := ""  # why joining another table from this one failed; the next poll empties net.notice
+var _offered := ""  # the code an iPhone held next to this one may take, "" for none
 var u := 1.0
 var wide := false  # the table's board on the left with its controls in a column on the right (tests read it)
 var column := Rect2()  # where the table's bar, status, note and buttons go: the board's width, or the right column
@@ -102,6 +105,14 @@ func _ready() -> void:
 		var w := get_window()  # pixels at the largest display scale
 		w.min_size = Vector2i(Vector2(340,500)*DisplayServer.screen_get_max_scale())
 		_fit_window(w)
+	TapJoin.offer("")  # one left by an app that was killed
+	_take_tapped()
+	if TapJoin.available():  # iOS says nothing when a link reaches the app in front, so look for one
+		var look := Timer.new()
+		look.wait_time = 0.5
+		look.autostart = true
+		look.timeout.connect(_take_tapped)
+		add_child(look)
 	_tell()
 	_wake()
 
@@ -183,13 +194,17 @@ func _refresh() -> void:
 	$Updater.table_open = not net.view.is_empty()  # the update bar waits for the lobby
 	$Updater.refresh()
 	var version := int(net.view.get("version",-1))
-	if version != _version:
+	var at := str(net.view.get("room",""))
+	if version != _version or at != _room:
+		if at != _room:
+			_close_moves()
 		_version = version
+		_room = at
 		picked = -1
 		drag = -1
 		dragging = false
-		if dialog not in ["name","results"]:
-			dialog = ""  # a question about the last view; the name being typed stays, the results follow the view
+		if dialog not in ["name","results"] and not (dialog == "join" and code != at):
+			dialog = ""  # a question about the last view; the name being typed and the code of another table stay, the results follow the view
 		choosing = -1
 		copied = false
 	if net.view.is_empty() and dialog not in ["join","told"]:
@@ -199,8 +214,41 @@ func _refresh() -> void:
 		_close_moves()
 	else:
 		$Info.hide()  # a table is never drawn under it
+	if dialog == "join" and net.notice != "":
+		_refused = net.notice
 	_follow_end()
+	if open_table() != _offered:
+		_offered = open_table()
+		TapJoin.offer(_offered)
 	_tell()
+	queue_redraw()
+
+## The code of the table on screen while someone can still join it, else "".
+func open_table() -> String:
+	var v: Dictionary = net.view
+	if v.is_empty() or v.get("solo",false):
+		return ""
+	if v.game == "handsoff":
+		return v.room if v.phase != "play" and v.players.size() < int(v.max) else ""
+	return "" if v.ready else v.room
+
+## A table code that came by tap opens the code window with it, over a game too, and the player decides.
+func _take_tapped() -> void:
+	if net.pending not in ["","poll"] or dialog == "told":
+		return  # it waits for the request in flight, or the message, to go away
+	var tapped := TapJoin.take()
+	if tapped == "" or (not net.view.is_empty() and tapped == net.room):
+		return
+	$Info.hide()
+	_close_moves()
+	picked = -1
+	drag = -1
+	dragging = false
+	choosing = -1
+	net.notice = ""
+	_refused = ""
+	code = tapped
+	dialog = "join"
 	queue_redraw()
 
 ## True once the table's game has ended.
@@ -655,10 +703,10 @@ func again_label(v: Dictionary) -> String:
 func _info(v: Dictionary, game: String) -> String:
 	if game == "handsoff":
 		if v.phase == "lobby":
-			return "Tap the code to copy the invite link" if not v.get("solo",false) else ""
+			return _invite() if not v.get("solo",false) else ""
 		return str(v.log.back()) if not v.log.is_empty() else ""
 	if not v.ready:
-		return "Tap the code to copy the invite link"
+		return _invite()
 	if game == "backgammon":
 		var info := "Off  %d – %d" % [v.off[int(v.seat)],v.off[1-int(v.seat)]]
 		if v.note != "":
@@ -672,6 +720,9 @@ func _info(v: Dictionary, game: String) -> String:
 		if v.turn == v.seat and v.result == "":
 			return "Tap a lit pit in your bottom row"
 	return ""
+
+func _invite() -> String:
+	return "Tap the code to copy the link, or hold two iPhones together" if TapJoin.available() else "Tap the code to copy the invite link"
 
 ## What the status row says: {head, detail, ink, side (whose piece to show, -1 none), check}.
 func status_of(v: Dictionary) -> Dictionary:
@@ -1258,10 +1309,15 @@ func _join(text: Vector2, keys: Vector2, y: Array) -> void:
 	_button("cancel","Cancel",text+Vector2(-79,y[2])*u,142*u,49*u)
 	_button("go","Join",text+Vector2(79,y[2])*u,142*u,49*u,code.length()==6)
 	var message := net.notice if net.pending in ["","poll"] else "Connecting…"
+	if message == "":
+		message = _refused
+	if message == "" and not net.view.is_empty() and net.view.ready and not is_over(net.view):
+		message = "Joining leaves the game you are in."
 	_text(text+Vector2(0,y[3]*u),message,15*u,colors.danger,310*u)
 
 func _action(id: String) -> void:
 	net.notice = ""
+	_refused = ""
 	match id:
 		"stop": net.cancel()
 		"info": $Info.show()
