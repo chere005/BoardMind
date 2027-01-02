@@ -26,6 +26,22 @@ function ask(int $who, string $action, array $more=[]): array {
 function at(int $who, string $room, int $version=0): array { return ask($who,'poll',['room'=>$room,'version'=>$version]); }
 function move(int $who, array $v, string $move): array { return ask($who,'move',['room'=>$v['room'],'version'=>$v['version'],'move'=>$move]); }
 
+// --- two players who sent each other their tables ---
+foreach ([['chess','mancala'],['handsoff','handsoff'],['backgammon','handsoff']] as [$one,$two]) {
+    $a=ask(31,'create',['game'=>$one])['room'];
+    $b=ask(32,'create',['game'=>$two])['room'];
+    $first=ask(31,'join',['room'=>$b,'from'=>$a]);
+    $second=ask(32,'join',['room'=>$a,'from'=>$b]);
+    check("$one and $two: the first to join decides, the other stays at that table",$first['room']===$b && $second['room']===$b && $second['ready'] && $first['seat']===1 && $second['seat']===0);
+    check("$one and $two: a third person still finds the other table",(ask(33,'join',['room'=>$a])['room']??'')===$a);
+}
+$a=ask(34,'create',['game'=>'chess'])['room'];
+$b=ask(35,'create',['game'=>'chess'])['room'];
+check('a table that someone else sits at cannot be left for them',(ask(36,'join',['room'=>$b,'from'=>$a])['room']??'')===$b && (ask(35,'join',['room'=>$a,'from'=>$b])['room']??'')===$a);
+$c=ask(37,'create',['game'=>'chess'])['room'];
+check('joining a table that is gone leaves no trace',isset(ask(37,'join',['room'=>'100001','from'=>$c])['error']) && (ask(38,'join',['room'=>$c])['room']??'')===$c);
+foreach ([7,'x','1234567',$c] as $odd) check('an odd table to come from is ignored: '.json_encode($odd),!isset(ask(37,'join',['room'=>$c,'from'=>$odd])['error']));
+
 // --- a table among friends ---
 $v=ask(1,'create',['name'=>'  Ann ','deck'=>'tame']);
 $room=$v['room']??'';

@@ -162,6 +162,8 @@ func send(action: String, argument := "") -> void:
 		data.deck = argument
 	if action == "join":
 		data.room = argument
+		if not view.is_empty() and argument != room:
+			data.from = room  # two players who send each other their tables end up at one (server/api.php)
 	if action == "move":
 		data.move = argument
 	pending = action

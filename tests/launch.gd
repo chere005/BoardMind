@@ -170,7 +170,7 @@ func _tap(size: Vector2i, port: int) -> void:
 	var app := await _open(port)
 	var net = app.net
 	_check(where + "a code that opened the app waits in the code window", app.dialog == "join" and app.code == "654321" and app.texts.has("654321") and net.pending == "" and net.view.is_empty() and not FileAccess.file_exists(received))
-	_check(where + "nothing is offered from the lobby, an old table neither", offered.call() == "")
+	_check(where + "the lobby offers no table, an old one neither, only to come along", offered.call() == TapJoin.LOBBY)
 	var waiting: Dictionary = JSON.parse_string(_table())
 	waiting["ready"] = false
 	var tables := {"123456": waiting, "654321": JSON.parse_string(_table("chess", "654321"))}
@@ -187,7 +187,7 @@ func _tap(size: Vector2i, port: int) -> void:
 	_action(app, "chess")
 	await _until(func() -> bool: return not net.view.is_empty())
 	await _frames()
-	_check(where + "a table waiting for a player is offered, and says how", offered.call() == "123456" and " ".join(app.texts).contains("two iPhones"))
+	_check(where + "a table waiting for a player is offered, and says how", offered.call() == "123456 1" and " ".join(app.texts).contains("two iPhones"))
 	waiting["ready"] = true
 	waiting["version"] = 4
 	await _until(func() -> bool: return net.view.ready)
@@ -241,11 +241,76 @@ func _tap(size: Vector2i, port: int) -> void:
 		net.view = _hands_view(state[0], state[1], 7, state[2])
 		_check(where + "HandsOff, %s with %d%s: %s" % [state[0], state[1], " vs AI" if state[2] else "", "offered" if state[3] else "not offered"], app.open_table() == state[3])
 	net.leave()
+	await _sync(app, where, folder, offered, arrive)
 	await _close(app)
 	TapJoin.offer("")
 	TapJoin.folder = ""
 	DirAccess.remove_absolute(folder)
 	DirAccess.remove_absolute(_seat)
+
+# The same phones once they agree by themselves: whoever has to move goes without a question, unless others would be left.
+func _sync(app: Node, where: String, folder: String, offered: Callable, arrive: Callable) -> void:
+	var net = app.net
+	var agree := func(text: String) -> void:
+		_write(folder.path_join(TapJoin.SYNCED), text.to_utf8_buffer())
+		app._take_tapped()
+	var mine: Dictionary = JSON.parse_string(_table())
+	mine["ready"] = false
+	var theirs: Dictionary = JSON.parse_string(_table("chess", "654321"))
+	var hands := _hands_view("lobby", 3, 7, false)
+	var tables := {"123456": mine, "654321": theirs, "777777": hands}
+	hands["room"] = "777777"
+	_answer = func(r: Dictionary) -> Array:
+		var asked := "123456" if r.get("action") == "create" else str(r.get("room"))
+		return [200, JSON.stringify(tables[asked] if tables.has(asked) else {"error": Session.ROOM_GONE})]
+	_seen.clear()
+	arrive.call("222222")  # someone pressed Share too
+	agree.call("654321")
+	_check(where + "from the lobby the agreed table is joined at once, whatever link came with it", net.pending == "join" and app.code == "654321" and not FileAccess.file_exists(folder.path_join(TapJoin.RECEIVED)))
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	_check(where + "and the window closes", net.room == "654321" and app.dialog == "" and not _seen[0].has("from"))
+	_action(app, "leave")
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	agree.call("123456")
+	_check(where + "the phone already at that table stays", app.dialog == "" and net.pending in ["", "poll"] and net.room == "123456")
+	_seen.clear()
+	agree.call("654321")
+	await _until(func() -> bool: return net.room == "654321")
+	await _frames()
+	var join: Array = _seen.filter(func(r: Dictionary) -> bool: return r.get("action") == "join")
+	_check(where + "one waiting alone goes to the other table, and says where from", app.dialog == "" and join.size() == 1 and join[0].get("from") == "123456")
+	agree.call("123456")
+	await _frames()
+	_check(where + "a game under way asks first", app.dialog == "join" and app.code == "123456" and net.room == "654321" and net.pending in ["", "poll"])
+	_action(app, "cancel")
+	_action(app, "leave")
+	agree.call("222222")
+	await _until(func() -> bool: return net.pending == "")
+	await _frames()
+	_check(where + "a table that is gone says so", app.dialog == "join" and app.texts.has(Session.ROOM_GONE) and net.view.is_empty())
+	_action(app, "cancel")
+	agree.call("777777")
+	await _until(func() -> bool: return not net.view.is_empty())
+	await _frames()
+	_check(where + "HandsOff offers its table with how many sit there", offered.call() == "777777 3")
+	agree.call("654321")
+	_check(where + "leaving other people asks first", app.dialog == "join" and net.room == "777777" and net.pending in ["", "poll"])
+	_action(app, "cancel")
+	net.leave()
+	_action(app, "chess")
+	await _until(func() -> bool: return not net.view.is_empty())
+	arrive.call("654321")
+	app._take_tapped()
+	_check(where + "both sent a link: it asks", app.dialog == "join")
+	mine["ready"] = true
+	mine["version"] = 9
+	await _until(func() -> bool: return net.view.get("ready") == true)
+	await _frames()
+	_check(where + "until the other player sits down here", app.dialog == "" and net.room == "123456")
+	net.leave()
 
 ## HandsOff in the lobby and at its tables: the game is offered, a damaged view never opens a table, the
 ## buttons say what each state allows and send the moves the website takes, a wild asks for its colour,

@@ -75,6 +75,8 @@ __attribute__((constructor)) static void tap_join_load() { tap_join_start(); }
 CPP
 if plutil -extract CFBundleURLTypes xml1 -o /dev/null "$plist" 2>/dev/null; then echo "$plist already has URL types" >&2; exit 1; fi
 plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLName\":\"$bundle\",\"CFBundleURLSchemes\":[\"boardmind\"]}]" "$plist"
+plutil -insert NSLocalNetworkUsageDescription -string "BoardMind looks for the iPhone held next to this one, so both sit down at the same table." "$plist"
+plutil -insert NSBonjourServices -json '["_boardmind-tap._tcp"]' "$plist"
 if [ "$patch_only" = 1 ]; then echo "patched $dir"; exit 0; fi
 
 echo "== build"

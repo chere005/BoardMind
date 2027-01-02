@@ -323,9 +323,28 @@ if ($create) {
     $code=(string)random_int(100000,999999);
 }
 if (!is_string($code) || !preg_match('/^[0-9]{6}$/D',$code)) fail('Enter a six-digit code.');
+// Two players who send each other their tables both join, each leaving their own. Whoever comes first decides: the table
+// they left points to the one they went to for a minute, and the other player, coming from there, stays where they are.
+$from=$action==='join' ? ($in['from']??'') : '';
+if (!is_string($from) || !preg_match('/^[0-9]{6}$/D',$from) || $from===$code) $from='';
+$locks=array_unique(array_filter([substr($code,0,2),substr($from,0,2)]));
+sort($locks);  // always in this order, so two requests never wait for each other
+foreach ($locks as $k=>$name) {
+    $locks[$k]=fopen("$dir/$name.lock",'c');
+    if (!$locks[$k] || !flock($locks[$k],LOCK_EX)) fail('Please retry.');
+}
+if ($from!=='' && is_file("$dir/$from.json")) {
+    $left=json_decode((string)file_get_contents("$dir/$from.json"),true)?:[];
+    if (!in_array($id,$left['ids']??[],true)) $from='';
+    else {
+        $went=is_file("$dir/$code.json") ? json_decode((string)file_get_contents("$dir/$code.json"),true)['went']??null : null;
+        if (($went['to']??'')===$from && $went['at']>time()-60) {
+            $code=$from;
+            $from='';
+        }
+    }
+} else $from='';
 $path="$dir/$code.json";
-$lock=fopen("$dir/".substr($code,0,2).'.lock','c');
-if (!$lock || !flock($lock,LOCK_EX)) fail('Please retry.');
 if ($create) {
     if (file_exists($path)) fail('Room busy. Try again.');
     $kind=$in['game']??'chess';
@@ -352,6 +371,10 @@ try {
 }
 if ($create || $before!==$r['version']) {
     if (!file_put_contents("$path.new",json_encode($r,JSON_THROW_ON_ERROR)) || !rename("$path.new",$path)) fail('Could not save. Try again.');
+}
+if ($from!=='') {
+    $left['went']=['to'=>$code,'at'=>time()];
+    if (file_put_contents("$dir/$from.json.new",json_encode($left,JSON_THROW_ON_ERROR))) rename("$dir/$from.json.new","$dir/$from.json");
 }
 if ($action==='poll' && ($in['version']??null)===$r['version']) reply(['same'=>true]);
 reply(['solo'=>$r['solo']??false] + view($r,$id,$code));

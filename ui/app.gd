@@ -47,7 +47,8 @@ var copied := false
 var _version := -1
 var _room := ""  # the table on screen: a code can lead straight from one to another
 var _refused := ""  # why joining another table from this one failed; the next poll empties net.notice
-var _offered := ""  # the code an iPhone held next to this one may take, "" for none
+var _offered := ""  # what an iPhone held next to this one is offered (TapJoin.offer)
+var _crossed := 0  # a code came while this many sat at the open table on screen; 0 = it did not
 var u := 1.0
 var wide := false  # the table's board on the left with its controls in a column on the right (tests read it)
 var column := Rect2()  # where the table's bar, status, note and buttons go: the board's width, or the right column
@@ -106,6 +107,7 @@ func _ready() -> void:
 		w.min_size = Vector2i(Vector2(340,500)*DisplayServer.screen_get_max_scale())
 		_fit_window(w)
 	TapJoin.offer("")  # one left by an app that was killed
+	_offer()
 	_take_tapped()
 	if TapJoin.available():  # iOS says nothing when a link reaches the app in front, so look for one
 		var look := Timer.new()
@@ -217,9 +219,11 @@ func _refresh() -> void:
 	if dialog == "join" and net.notice != "":
 		_refused = net.notice
 	_follow_end()
-	if open_table() != _offered:
-		_offered = open_table()
-		TapJoin.offer(_offered)
+	if _crossed > 0 and _people() > _crossed:
+		_crossed = 0
+		if dialog == "join":
+			dialog = ""  # both sent their table and the other player came here first
+	_offer()
 	_tell()
 	queue_redraw()
 
@@ -232,12 +236,37 @@ func open_table() -> String:
 		return v.room if v.phase != "play" and v.players.size() < int(v.max) else ""
 	return "" if v.ready else v.room
 
-## A table code that came by tap opens the code window with it, over a game too, and the player decides.
+## How many sit at the table on screen.
+func _people() -> int:
+	var v: Dictionary = net.view
+	if v.is_empty():
+		return 0
+	return v.players.size() if v.game == "handsoff" else 2 if v.ready else 1
+
+## Keeps what another iPhone is offered true: the open table on screen, or from the lobby this phone's willingness to join.
+func _offer() -> void:
+	var what := TapJoin.LOBBY if net.view.is_empty() else ""
+	if open_table() != "":
+		what = "%s %d" % [open_table(),_people()]
+	if what != _offered:
+		_offered = what
+		TapJoin.offer(what)
+
+## Two iPhones held together agree on a table: whoever is not there yet goes, without a question unless it would leave
+## other people. A code that came by AirDrop instead opens the code window with it, over a game too, and the player decides.
 func _take_tapped() -> void:
 	if net.pending not in ["","poll"] or dialog == "told":
 		return  # it waits for the request in flight, or the message, to go away
+	var agreed := TapJoin.agreed()
 	var tapped := TapJoin.take()
-	if tapped == "" or (not net.view.is_empty() and tapped == net.room):
+	if agreed != "":
+		tapped = agreed  # a link from the same meeting has nothing to add
+	if tapped == "":
+		return
+	if not net.view.is_empty() and tapped == net.room:
+		if agreed != "" and dialog == "join":
+			dialog = ""
+			queue_redraw()
 		return
 	$Info.hide()
 	_close_moves()
@@ -249,6 +278,9 @@ func _take_tapped() -> void:
 	_refused = ""
 	code = tapped
 	dialog = "join"
+	_crossed = _people() if open_table() != "" else 0
+	if agreed != "" and (net.view.is_empty() or (open_table() != "" and _people() < 2)):
+		net.send("join",code)  # the window says Connecting…, or why it failed
 	queue_redraw()
 
 ## True once the table's game has ended.
